@@ -4,6 +4,15 @@ import type { Config, CostTier, Model, Provider } from "./types"
 // plus the newest OpenAI and Anthropic families suited to command generation.
 export const OPENROUTER_MODELS: Model[] = [
   {
+    id: "xiaomi/mimo-v2.6-flash-mopd",
+    name: "MiMo V2.6 Flash MOPD",
+    description: "Updated open-weight MiMo checkpoint for coding and agentic reasoning.",
+    category: "fast",
+    provider: "openrouter",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
+  {
     id: "openai/gpt-6.2-astra",
     name: "GPT 6.2 Astra",
     description: "OpenAI flagship for complex engineering, reasoning, and agentic work.",

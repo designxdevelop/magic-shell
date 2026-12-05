@@ -4,6 +4,24 @@ import type { Config, CostTier, Model, Provider } from "./types"
 // plus the newest OpenAI and Anthropic families suited to command generation.
 export const OPENROUTER_MODELS: Model[] = [
   {
+    id: "qwen/qwen4-35b-a3b",
+    name: "Qwen4 35B A3B",
+    description: "Open-weight multimodal model for coding and long-context work.",
+    category: "smart",
+    provider: "openrouter",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
+  {
+    id: "recursive/flint-v1.1:free",
+    name: "Flint 1.1 (Free)",
+    description: "Open-weight reasoning model for coding and tool use.",
+    category: "reasoning",
+    provider: "openrouter",
+    contextLength: 262144,
+    cost: "free",
+  },
+  {
     id: "xiaomi/mimo-v2.6-flash-mopd",
     name: "MiMo V2.6 Flash MOPD",
     description: "Updated open-weight MiMo checkpoint for coding and agentic reasoning.",
@@ -465,6 +483,24 @@ export const OPENROUTER_MODELS: Model[] = [
 ]
 
 export const VERCEL_AI_GATEWAY_MODELS: Model[] = [
+  {
+    id: "alibaba/qwen4-35b-a3b",
+    name: "Qwen4 35B A3B",
+    description: "Open-weight multimodal model for coding and long-context work.",
+    category: "smart",
+    provider: "vercel-ai-gateway",
+    contextLength: 1000000,
+    cost: "lower-cost",
+  },
+  {
+    id: "recursive/flint-v1.1",
+    name: "Flint 1.1 (Free)",
+    description: "Open-weight reasoning model for coding and tool use.",
+    category: "reasoning",
+    provider: "vercel-ai-gateway",
+    contextLength: 262144,
+    cost: "free",
+  },
   ...OPENROUTER_MODELS.filter((model) =>
     [
       "openai/gpt-6.2-astra",
@@ -624,6 +660,7 @@ export const CLOUDFLARE_AI_GATEWAY_MODELS: Model[] = [
   },
   // Only propagate new releases after Cloudflare lists the corresponding route.
   ...VERCEL_AI_GATEWAY_MODELS.filter((model) =>
+    model.id !== "alibaba/qwen4-35b-a3b" && model.id !== "recursive/flint-v1.1" &&
     !["anthropic/claude-fable-5.2", "thinkingmachines/inkling-2-small", "tencent/hy4", "openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "minimax/minimax-m3.1-flash", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash", "xiaomi/mimo-v2.6-flash", "openai/gpt-6.1-sol", "anthropic/claude-sonnet-5.5", "alibaba/qwen3.8-flash", "anthropic/claude-haiku-5.5", "mistral/mistral-large-4", "inclusionai/ling-3.1-flash-free"].includes(model.id),
   ).map((model) => ({
     ...model,

@@ -4,6 +4,15 @@ import type { Config, CostTier, Model, Provider } from "./types"
 // plus the newest OpenAI and Anthropic families suited to command generation.
 export const OPENROUTER_MODELS: Model[] = [
   {
+    id: "openai/gpt-6.3-astra",
+    name: "GPT 6.3 Astra",
+    description: "OpenAI flagship for complex reasoning, coding, and agentic work.",
+    category: "reasoning",
+    provider: "openrouter",
+    contextLength: 1050000,
+    cost: "premium",
+  },
+  {
     id: "qwen/qwen4-35b-a3b",
     name: "Qwen4 35B A3B",
     description: "Open-weight multimodal model for coding and long-context work.",
@@ -504,6 +513,7 @@ export const VERCEL_AI_GATEWAY_MODELS: Model[] = [
   ...OPENROUTER_MODELS.filter((model) =>
     [
       "openai/gpt-6.2-astra",
+      "openai/gpt-6.3-astra",
       "openai/gpt-6.2-sol",
       "anthropic/claude-fable-5.2",
       "tencent/hy4",
@@ -928,6 +938,7 @@ export const OPENCODE_ZEN_MODELS: Model[] = [
     ["gpt-6-sol", "GPT 6 Sol", "reasoning", "premium"],
     ["gpt-6.1-sol", "GPT 6.1 Sol", "reasoning", "premium"],
     ["gpt-6.2-astra", "GPT 6.2 Astra", "reasoning", "premium"],
+    ["gpt-6.3-astra", "GPT 6.3 Astra", "reasoning", "premium"],
     ["gpt-6.2-sol", "GPT 6.2 Sol", "reasoning", "premium"],
     ["gpt-5.6-terra", "GPT 5.6 Terra", "smart", "premium"],
     ["gpt-5.6-sol", "GPT 5.6 Sol", "reasoning", "premium"],

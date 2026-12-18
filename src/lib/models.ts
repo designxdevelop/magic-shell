@@ -4,6 +4,33 @@ import type { Config, CostTier, Model, Provider } from "./types"
 // plus the newest OpenAI and Anthropic families suited to command generation.
 export const OPENROUTER_MODELS: Model[] = [
   {
+    id: "deepseek/deepseek-v4.1-flash-1214",
+    name: "DeepSeek V4.1 Flash 1214",
+    description: "Updated open-weight DeepSeek checkpoint for coding and tool use.",
+    category: "fast",
+    provider: "openrouter",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
+  {
+    id: "mistralai/mistral-5-flash",
+    name: "Mistral 5 Flash (Preview)",
+    description: "Open-weight multimodal reasoning model for coding and agentic work.",
+    category: "fast",
+    provider: "openrouter",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
+  {
+    id: "mistralai/mistral-5-nano",
+    name: "Mistral 5 Nano (Preview)",
+    description: "Compact open-weight reasoning model for low-latency coding tasks.",
+    category: "fast",
+    provider: "openrouter",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
+  {
     id: "openai/gpt-6.3-astra",
     name: "GPT 6.3 Astra",
     description: "OpenAI flagship for complex reasoning, coding, and agentic work.",
@@ -493,6 +520,24 @@ export const OPENROUTER_MODELS: Model[] = [
 
 export const VERCEL_AI_GATEWAY_MODELS: Model[] = [
   {
+    id: "mistral/mistral-5-flash",
+    name: "Mistral 5 Flash (Preview)",
+    description: "Open-weight multimodal reasoning model for coding and agentic work.",
+    category: "fast",
+    provider: "vercel-ai-gateway",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
+  {
+    id: "mistral/mistral-5-nano",
+    name: "Mistral 5 Nano (Preview)",
+    description: "Compact open-weight reasoning model for low-latency coding tasks.",
+    category: "fast",
+    provider: "vercel-ai-gateway",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
+  {
     id: "alibaba/qwen4-35b-a3b",
     name: "Qwen4 35B A3B",
     description: "Open-weight multimodal model for coding and long-context work.",
@@ -521,6 +566,7 @@ export const VERCEL_AI_GATEWAY_MODELS: Model[] = [
       "moonshotai/kimi-k3.1-pro",
       "minimax/minimax-m3.1-flash",
       "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4.1-flash-1214",
       "openai/gpt-5.6-luna",
       "openai/gpt-6-astra",
       "openai/gpt-6-luna",
@@ -642,6 +688,15 @@ export const VERCEL_AI_GATEWAY_MODELS: Model[] = [
 
 export const CLOUDFLARE_AI_GATEWAY_MODELS: Model[] = [
   {
+    id: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+    name: "DeepSeek V4.1 Flash 1214",
+    description: "Updated open-weight DeepSeek checkpoint for coding and tool use.",
+    category: "fast",
+    provider: "cloudflare-ai-gateway",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
+  {
     id: "anthropic/claude-fable-5.2",
     name: "Claude Fable 5.2",
     description: "Anthropic's newest model for demanding reasoning and long-horizon agents.",
@@ -670,6 +725,7 @@ export const CLOUDFLARE_AI_GATEWAY_MODELS: Model[] = [
   },
   // Only propagate new releases after Cloudflare lists the corresponding route.
   ...VERCEL_AI_GATEWAY_MODELS.filter((model) =>
+    !["deepseek/deepseek-v4.1-flash-1214", "mistral/mistral-5-flash", "mistral/mistral-5-nano"].includes(model.id) &&
     model.id !== "alibaba/qwen4-35b-a3b" && model.id !== "recursive/flint-v1.1" &&
     !["anthropic/claude-fable-5.2", "thinkingmachines/inkling-2-small", "tencent/hy4", "openai/gpt-6.1-terra", "moonshotai/kimi-k3.1-pro", "minimax/minimax-m3.1-flash", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash", "xiaomi/mimo-v2.6-flash", "openai/gpt-6.1-sol", "anthropic/claude-sonnet-5.5", "alibaba/qwen3.8-flash", "anthropic/claude-haiku-5.5", "mistral/mistral-large-4", "inclusionai/ling-3.1-flash-free"].includes(model.id),
   ).map((model) => ({
@@ -680,6 +736,15 @@ export const CLOUDFLARE_AI_GATEWAY_MODELS: Model[] = [
 ]
 
 export const WORKERS_AI_MODELS: Model[] = [
+  {
+    id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+    name: "DeepSeek V4.1 Flash 1214",
+    description: "Updated open-weight DeepSeek checkpoint for coding and tool use.",
+    category: "fast",
+    provider: "workers-ai",
+    contextLength: 1048576,
+    cost: "lower-cost",
+  },
   {
     id: "@cf/thinkingmachines/inkling-2-small",
     name: "Inkling 2 Small",

@@ -71,6 +71,43 @@ jobs:
         if: steps.npm.outputs.exists != 'true'
         run: npm publish --access public
 
+      - name: Verify published package from a clean install
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          mkdir -p "$scratch/home"
+          touch "$scratch/user.npmrc" "$scratch/global.npmrc"
+          export NPM_CONFIG_USERCONFIG="$scratch/user.npmrc"
+          export NPM_CONFIG_GLOBALCONFIG="$scratch/global.npmrc"
+          export NPM_CONFIG_REGISTRY=https://registry.npmjs.org
+          export NPM_CONFIG_FETCH_RETRIES=0
+          unset NODE_AUTH_TOKEN NPM_TOKEN
+          # Registry metadata can appear before the tarball is downloadable.
+          # Retry only the isolated install; never publish again here.
+          for attempt in 1 2 3 4 5 6; do
+            project="$scratch/project-$attempt"
+            mkdir -p "$project"
+            printf '%s\n' '{"name":"msh-release-smoke","version":"0.0.0","private":true}' > "$project/package.json"
+            if (cd "$project" && HOME="$scratch/home" NPM_CONFIG_CACHE="$scratch/cache-$attempt" npm install --ignore-scripts --no-audit --no-fund --save-exact "$name@$version"); then
+              installed="$(cd "$project" && node -p "require('./node_modules/$name/package.json').version")"
+              test "$installed" = "$version"
+              actual="$(cd "$project" && env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" ./node_modules/.bin/msh --version)"
+              printf '%s\n' "$actual"
+              test "$actual" = "magic-shell v$version"
+              exit 0
+            fi
+            if [ "$attempt" -eq 6 ]; then
+              echo "Published package could not be installed after six attempts" >&2
+              exit 1
+            fi
+            sleep "$((attempt * 15))"
+          done
+
   create-release:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     needs: publish-npm

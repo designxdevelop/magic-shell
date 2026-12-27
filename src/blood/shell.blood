@@ -1,0 +1,256 @@
+/// Shell, platform and terminal detection, ported from src/lib/shell.ts.
+namespace magic_shell
+
+priv const TERMINAL_MARKERS: [str; 11] = [
+    "KITTY_WINDOW_ID",
+    "ALACRITTY_SOCKET",
+    "WEZTERM_PANE",
+    "GHOSTTY_RESOURCES_DIR",
+    "ITERM_SESSION_ID",
+    "HYPER_CLI",
+    "WT_SESSION",
+    "KONSOLE_VERSION",
+    "GNOME_TERMINAL_SCREEN",
+    "TILIX_ID",
+    "TERMUX_VERSION",
+]
+priv const TERMINAL_NAMES: [str; 11] = [
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "ghostty",
+    "iTerm2",
+    "hyper",
+    "windows-terminal",
+    "konsole",
+    "gnome-terminal",
+    "tilix",
+    "termux",
+]
+
+
+pub struct PlatformPaths {
+    pub path_separator: str,
+    pub home_placeholder: str,
+    pub temp_dir: str,
+    pub null_device: str,
+}
+
+priv fn shell_env(name: str) -> Option<str> needs { std.sys.Env } {
+    std.sys.Env.var(name)
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    if shell_env("HOME") is .Some(v) { return v }
+    if shell_env("USERPROFILE") is .Some(v) { return v }
+    "/"
+}
+
+pub fn current_dir() -> str needs { std.sys.FsSys } fails { std.sys.IoError } {
+    std.sys.cwd()?
+}
+
+pub fn detect_platform() -> Platform {
+    match std.os.target() {
+        .MacOs => .Macos,
+        .Linux => .Linux,
+        .Windows => .Windows,
+        _ => .Unknown,
+    }
+}
+
+priv fn detect_wsl() -> bool needs { std.sys.Process, std.sys.Fs } {
+    if detect_platform() != .Linux { return false }
+    let cmd = std.sys.command("uname")
+    std.sys.arg(mut cmd, "-r")
+    let out = std.sys.Process.run_status(cmd) ?? { return false }
+    if out.stdout.contains("microsoft") || out.stdout.contains("wsl") {
+        return true
+    }
+    std.sys.Fs.exists("/proc/sys/fs/binfmt_misc/WSLInterop") ?? false
+}
+
+priv fn parent_shell_path() -> Option<str> needs { std.sys.Process } {
+    let pid = std.sys.Process.pid()
+    let cmd = std.sys.command("ps")
+    std.sys.arg(mut cmd, "-p")
+    std.sys.arg(mut cmd, "$pid")
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, "comm=")
+    let out = std.sys.Process.run_status(cmd) ?? { return .None }
+    let text = out.stdout.trim()
+    if text.len() > 0 { .Some(text.clone()) } else { .None }
+}
+
+priv fn shell_path_from_env() -> str needs { std.sys.Env, std.sys.Process } {
+    if shell_env("SHELL") is .Some(v) {
+        if v.len() > 0 { return v }
+    }
+    if shell_env("ComSpec") is .Some(v) {
+        if v.len() > 0 { return v }
+    }
+    if shell_env("PSModulePath") is .Some(_) {
+        if shell_env("POWERSHELL_DISTRIBUTION_CHANNEL") is .Some(_) { return "pwsh" }
+        return "powershell"
+    }
+    if detect_platform() != .Windows {
+        if parent_shell_path() is .Some(v) { return v }
+    }
+    if detect_platform() == .Windows {
+        let comspec = shell_env("ComSpec") ?? "cmd.exe"
+        return comspec
+    }
+    "/bin/sh"
+}
+
+pub fn shell_basename(path: str) -> str {
+    let lower = std.text.lower(path)
+    let start: u64 = 0
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        if c == '/' || c == '\\' {
+            start = i + 1
+        }
+    }
+    lower[start..].clone()
+}
+
+pub fn parse_shell_type(path: str) -> ShellType {
+    let name = shell_basename(path)
+    if name.contains("bash") { return .Bash }
+    if name.contains("zsh") { return .Zsh }
+    if name.contains("fish") { return .Fish }
+    if name.contains("pwsh") { return .Pwsh }
+    if name.contains("powershell") { return .Powershell }
+    if name.contains("cmd") { return .Cmd }
+    if name == "nu" || name == "nu.exe" { return .Nushell }
+    if name == "sh" || name == "dash" { return .Sh }
+    .Unknown
+}
+
+priv fn detect_terminal_emulator() -> Option<str> needs { std.sys.Env } {
+    if shell_env("TERM_PROGRAM") is .Some(v) { return .Some(v) }
+    for i in 0..TERMINAL_MARKERS.len() {
+        if shell_env(TERMINAL_MARKERS[i]) is .Some(_) { return .Some(TERMINAL_NAMES[i].clone()) }
+    }
+    shell_env("TERM")
+}
+
+pub fn detect_shell() -> ShellInfo needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let platform = detect_platform()
+    let is_wsl = detect_wsl()
+    let path = shell_path_from_env()
+    let shell = parse_shell_type(path)
+    ShellInfo {
+        shell,
+        shell_path: path,
+        platform,
+        is_wsl,
+        terminal_emulator: detect_terminal_emulator(),
+        home_dir: home_dir(),
+    }
+}
+
+pub fn shell_syntax_hints(shell: ShellType) -> str {
+    match shell {
+        .Bash => r#"Shell: Bash
+- Use $(...) for command substitution
+- Use [[ ]] for conditionals
+- Arrays: arr=(a b c), access with ${arr[0]}
+- String manipulation: ${var##*/}, ${var%.*}
+- Here documents: <<EOF ... EOF"#,
+        .Zsh => r#"Shell: Zsh
+- Use $(...) for command substitution
+- Extended globbing enabled by default (**/*, (#i) for case-insensitive)
+- Arrays are 1-indexed: arr=(a b c), access with $arr[1]
+- Supports Bash syntax for compatibility
+- Global aliases and suffix aliases available"#,
+        .Fish => r#"Shell: Fish
+- Use (...) for command substitution (not $())
+- Variables: set var value, access with $var
+- Conditionals: if test ...; ...; end
+- Loops: for x in ...; ...; end
+- No export, use: set -x VAR value
+- Lists: set list a b c, access with $list[1]"#,
+        .Powershell | .Pwsh => r#"Shell: PowerShell
+- Use Get-ChildItem (alias: ls, dir) for listing
+- Use Remove-Item (alias: rm, del) for deletion
+- Use Copy-Item (alias: cp, copy) for copying
+- Variables: $var = value
+- Cmdlet naming: Verb-Noun (Get-Process, Set-Location)
+- Pipelines pass objects, not text
+- Use Select-Object, Where-Object for filtering"#,
+        .Cmd => r#"Shell: Windows CMD
+- Use dir instead of ls
+- Use del/erase instead of rm
+- Use copy instead of cp
+- Use move instead of mv
+- Use type instead of cat
+- Use cd /d to change drives
+- Environment vars: %VAR%, set VAR=value
+- Use ^ for line continuation"#,
+        .Nushell => r#"Shell: Nushell
+- Structured data (tables) in pipelines
+- Use ls, rm, cp, mv with table output
+- Conditions: if $condition { } else { }
+- Variables: let var = value, mut var = value
+- String interpolation: $"Hello ($name)"
+- Use where for filtering: ls | where size > 1mb"#,
+        _ => r#"Shell: POSIX sh
+- Use $(...) for command substitution
+- Use [ ] for conditionals (spaces required)
+- Limited string manipulation
+- Use portable commands"#,
+    }
+}
+
+pub fn platform_paths(platform: Platform) -> PlatformPaths {
+    if platform == .Windows {
+        PlatformPaths {
+            path_separator: "\\",
+            home_placeholder: "%USERPROFILE%",
+            temp_dir: "C:\\Temp",
+            null_device: "NUL",
+        }
+    } else {
+        PlatformPaths {
+            path_separator: "/",
+            home_placeholder: "~",
+            temp_dir: "/tmp",
+            null_device: "/dev/null",
+        }
+    }
+}
+
+pub fn platform_name(info: ShellInfo) -> str {
+    match info.platform {
+        .Macos => "macOS",
+        .Windows => "Windows",
+        .Linux => if info.is_wsl { "Linux (WSL)" } else { "Linux" },
+        .Unknown => "Unknown",
+    }
+}
+
+pub fn format_path_for_shell(path: str, shell: ShellType) -> str {
+    if shell == .Cmd || shell == .Powershell || shell == .Pwsh {
+        path.replace("/", "\\")
+    } else {
+        path.replace("\\", "/")
+    }
+}
+
+test "shell type parsing" {
+    assert parse_shell_type("/bin/zsh") == .Zsh
+    assert parse_shell_type("/usr/local/bin/fish") == .Fish
+    assert parse_shell_type("C:\\Windows\\System32\\cmd.exe") == .Cmd
+    assert parse_shell_type("/bin/dash") == .Sh
+    assert parse_shell_type("nu") == .Nushell
+    assert shell_basename("/bin/zsh") == "zsh"
+}
+
+test "platform paths and hints" {
+    assert platform_paths(.Windows).null_device == "NUL"
+    assert platform_paths(.Macos).null_device == "/dev/null"
+    assert shell_syntax_hints(.Fish).contains("end")
+    assert format_path_for_shell("a/b", .Powershell) == "a\\b"
+}

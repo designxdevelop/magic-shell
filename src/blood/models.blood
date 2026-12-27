@@ -1,0 +1,266 @@
+/// Curated model catalog, ported from the TypeScript implementation.
+namespace magic_shell
+
+pub fn opencode_zen_models() -> Vec<Model> {
+    [
+        Model { id: "deepseek-v4-flash-free", name: "DeepSeek V4 Flash (Free)", description: "Free DeepSeek coding model with a one-million-token context window.", category: .Fast, provider: .OpencodeZen, context_length: 1048576, cost: .Free, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "inkling-2-small-free", name: "Inkling 2 Small (Free)", description: "Free open-weight multimodal model for coding and tool use.", category: .Smart, provider: .OpencodeZen, context_length: 1048576, cost: .Free, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "flint-40b-free", name: "Flint 40B (Free)", description: "Free open-weight model for coding-agent tasks.", category: .Fast, provider: .OpencodeZen, context_length: 262144, cost: .Free, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash (Free)", description: "Free open-weight DeepSeek model for coding and reasoning.", category: .Fast, provider: .OpencodeZen, context_length: 1048576, cost: .Free, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "qwen3.8-flash", name: "Qwen 3.8 Flash", description: "Open-weight Qwen model for fast coding and agentic work.", category: .Fast, provider: .OpencodeZen, context_length: 1000000, cost: .LowerCost, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "nemotron-3.5-super-vl-free", name: "Nemotron 3.5 Super VL (Free)", description: "Free open multimodal model with reasoning and tool use.", category: .Smart, provider: .OpencodeZen, context_length: 1000000, cost: .Free, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "ling-3.1-flash-free", name: "Ling 3.1 Flash (Free)", description: "Free open-weight reasoning model for quick coding tasks.", category: .Fast, provider: .OpencodeZen, context_length: 262144, cost: .Free, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "mistral-large-4", name: "Mistral Large 4", description: "Open-weight multimodal model for coding and agentic work.", category: .Reasoning, provider: .OpencodeZen, context_length: 1048576, cost: .LowerCost, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning (Free)", description: "Current free high-throughput reasoning model on OpenCode Zen.", category: .Fast, provider: .OpencodeZen, context_length: 262144, cost: .Free, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "nemotron-3-ultra-free", name: "Nemotron 3 Ultra (Free)", description: "Large open reasoning model available free on OpenCode Zen.", category: .Reasoning, provider: .OpencodeZen, context_length: 1000000, cost: .Free, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "minimax-m3", name: "MiniMax M3", description: "Current open-weight MiniMax model for efficient agentic tasks.", category: .Smart, provider: .OpencodeZen, context_length: 1048576, cost: .LowerCost, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "glm-5.2", name: "GLM 5.2", description: "Open-weight GLM model for complex coding and tool-use workflows.", category: .Smart, provider: .OpencodeZen, context_length: 1048576, cost: .LowerCost, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", description: "Current DeepSeek V4 reasoning model for complex agentic tasks.", category: .Reasoning, provider: .OpencodeZen, context_length: 1048576, cost: .LowerCost, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "kimi-k3", name: "Kimi K3", description: "Latest Kimi model for long-context coding and agentic work.", category: .Reasoning, provider: .OpencodeZen, context_length: 1048576, cost: .Premium, zen_api_type: .Some(.OpenaiCompatible) },
+        Model { id: "gpt-5.6-luna", name: "GPT 5.6 Luna", description: "GPT 5.6 Luna from OpenAI's latest GPT family.", category: .Fast, provider: .OpencodeZen, context_length: 1050000, cost: .LowerCost, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-6-astra", name: "GPT 6 Astra", description: "GPT 6 Astra from OpenAI's latest GPT family.", category: .Reasoning, provider: .OpencodeZen, context_length: 1050000, cost: .Premium, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-6-luna", name: "GPT 6 Luna", description: "GPT 6 Luna from OpenAI's latest GPT family.", category: .Fast, provider: .OpencodeZen, context_length: 1050000, cost: .LowerCost, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-6-sol", name: "GPT 6 Sol", description: "GPT 6 Sol from OpenAI's latest GPT family.", category: .Reasoning, provider: .OpencodeZen, context_length: 1050000, cost: .Premium, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-6.1-sol", name: "GPT 6.1 Sol", description: "GPT 6.1 Sol from OpenAI's latest GPT family.", category: .Reasoning, provider: .OpencodeZen, context_length: 1050000, cost: .Premium, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-6.2-astra", name: "GPT 6.2 Astra", description: "GPT 6.2 Astra from OpenAI's latest GPT family.", category: .Reasoning, provider: .OpencodeZen, context_length: 1050000, cost: .Premium, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-6.3-astra", name: "GPT 6.3 Astra", description: "GPT 6.3 Astra from OpenAI's latest GPT family.", category: .Reasoning, provider: .OpencodeZen, context_length: 1050000, cost: .Premium, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-6.2-sol", name: "GPT 6.2 Sol", description: "GPT 6.2 Sol from OpenAI's latest GPT family.", category: .Reasoning, provider: .OpencodeZen, context_length: 1050000, cost: .Premium, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-5.6-terra", name: "GPT 5.6 Terra", description: "GPT 5.6 Terra from OpenAI's latest GPT family.", category: .Smart, provider: .OpencodeZen, context_length: 1050000, cost: .Premium, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "gpt-5.6-sol", name: "GPT 5.6 Sol", description: "GPT 5.6 Sol from OpenAI's latest GPT family.", category: .Reasoning, provider: .OpencodeZen, context_length: 1050000, cost: .Premium, zen_api_type: .Some(.OpenaiResponses) },
+        Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", description: "Fast Claude model for coding and high-volume tasks.", category: .Fast, provider: .OpencodeZen, context_length: 1000000, cost: .LowerCost, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", description: "Balanced Claude model for fast coding and agentic tasks.", category: .Smart, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", description: "Balanced Claude model for fast coding and agentic tasks.", category: .Smart, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", description: "Claude model for agentic coding with always-on adaptive thinking.", category: .Reasoning, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-opus-5-5", name: "Claude Opus 5.5", description: "Claude model for agentic coding with always-on adaptive thinking.", category: .Reasoning, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-sonnet-5", name: "Claude Sonnet 5", description: "Latest balanced Claude model for harder coding tasks.", category: .Smart, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-opus-5", name: "Claude Opus 5", description: "Latest top-tier Claude model for complex reasoning.", category: .Reasoning, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-fable-5-1", name: "Claude Fable 5.1", description: "Anthropic's latest model for demanding reasoning and long-running agents.", category: .Reasoning, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-fable-5-2", name: "Claude Fable 5.2", description: "Anthropic's newest model for demanding reasoning and long-horizon agents.", category: .Reasoning, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+        Model { id: "claude-fable-5", name: "Claude Fable 5", description: "Anthropic's most capable widely available model for long-running agents.", category: .Reasoning, provider: .OpencodeZen, context_length: 1000000, cost: .Premium, zen_api_type: .Some(.Anthropic) },
+    ]
+}
+
+pub fn openrouter_models() -> Vec<Model> {
+    [
+        Model { id: "deepseek/deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash 1214", description: "Updated open-weight DeepSeek checkpoint for coding and tool use.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "mistralai/mistral-5-flash", name: "Mistral 5 Flash (Preview)", description: "Open-weight multimodal reasoning model for coding and agentic work.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "mistralai/mistral-5-nano", name: "Mistral 5 Nano (Preview)", description: "Compact open-weight reasoning model for low-latency coding tasks.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6.3-astra", name: "GPT 6.3 Astra", description: "OpenAI flagship for complex reasoning, coding, and agentic work.", category: .Reasoning, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "qwen/qwen4-35b-a3b", name: "Qwen4 35B A3B", description: "Open-weight multimodal model for coding and long-context work.", category: .Smart, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "recursive/flint-v1.1:free", name: "Flint 1.1 (Free)", description: "Open-weight reasoning model for coding and tool use.", category: .Reasoning, provider: .Openrouter, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "xiaomi/mimo-v2.6-flash-mopd", name: "MiMo V2.6 Flash MOPD", description: "Updated open-weight MiMo checkpoint for coding and agentic reasoning.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6.2-astra", name: "GPT 6.2 Astra", description: "OpenAI flagship for complex engineering, reasoning, and agentic work.", category: .Reasoning, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6.2-sol", name: "GPT 6.2 Sol", description: "Efficient OpenAI model for everyday coding and agentic workflows.", category: .Reasoning, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "thinkingmachines/inkling-2-mini", name: "Inkling 2 Mini", description: "Compact open-weight multimodal reasoning model with tool use.", category: .Smart, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "radixark/daisyrose-27b", name: "DaisyRose 27B", description: "Open-weight multimodal model trained for long-horizon coding agents.", category: .Reasoning, provider: .Openrouter, context_length: 262144, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5.2", name: "Claude Fable 5.2", description: "Anthropic's newest model for demanding reasoning and long-horizon agents.", category: .Reasoning, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "thinkingmachines/inkling-2-small:free", name: "Inkling 2 Small (Free)", description: "Free open-weight multimodal model for coding and tool use.", category: .Smart, provider: .Openrouter, context_length: 1048576, cost: .Free, zen_api_type: .None },
+        Model { id: "ricursiveai/ripple-65b-preview", name: "Ripple 65B Preview", description: "Open-weight coding model with native tool calling and long context.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "tencent/hy4", name: "Tencent Hy4", description: "Open-weight model for coding agents and long-horizon tool use.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6.1-terra", name: "GPT 6.1 Terra", description: "Fast OpenAI model for visual reasoning, coding, and everyday agentic work.", category: .Smart, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", description: "Open-weight multimodal reasoning model for long-horizon coding.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .Premium, zen_api_type: .None },
+        Model { id: "minimax/minimax-m3.1-flash", name: "MiniMax M3.1 Flash", description: "Open-weight multimodal model for fast coding and agentic tasks.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017", description: "October checkpoint of the open-weight DeepSeek V4.1 Flash model.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "recursive/flint-v1.0:free", name: "Flint (Free)", description: "Free open-weight coding-agent model with a 262K context window.", category: .Fast, provider: .Openrouter, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "reflection/beam-1.0-501b-a23b", name: "Beam 1.0", description: "Open-weight reasoning model for coding and long-running agents.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "meta/muse-spark-open", name: "Muse Spark Open", description: "Meta's open-weight model trained for agentic coding.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .Premium, zen_api_type: .None },
+        Model { id: "nvidia/nemotron-3.5-super-vl:free", name: "Nemotron 3.5 Super VL (Free)", description: "Free open multimodal model with reasoning and tool use.", category: .Smart, provider: .Openrouter, context_length: 1000000, cost: .Free, zen_api_type: .None },
+        Model { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5", description: "Fast Claude model for coding and high-volume tasks.", category: .Fast, provider: .Openrouter, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "mistralai/mistral-large-4-0", name: "Mistral Large 4", description: "Open-weight multimodal model for coding and agentic work.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "inclusionai/ling-3.1-flash", name: "Ling 3.1 Flash (Free)", description: "Free open-weight reasoning model for quick coding tasks.", category: .Fast, provider: .Openrouter, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "openai/gpt-6.1-sol", name: "GPT 6.1 Sol", description: "Updated Sol model for coding, agents, and professional work.", category: .Reasoning, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-sonnet-5.6", name: "Claude Sonnet 5.6", description: "Balanced Claude model for fast coding and agentic tasks.", category: .Smart, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5", description: "Balanced Claude model for fast coding and agentic tasks.", category: .Smart, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "qwen/qwen3.8-flash", name: "Qwen 3.8 Flash", description: "Open-weight multimodal model for coding and agentic workflows.", category: .Fast, provider: .Openrouter, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "xiaomi/mimo-v2.6-flash", name: "MiMo V2.6 Flash", description: "Xiaomi's open-source mixture-of-experts model with long-context support.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6-luna", name: "GPT 6 Luna", description: "Efficient GPT-6 model for focused, high-volume tasks.", category: .Fast, provider: .Openrouter, context_length: 1050000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6-sol", name: "GPT 6 Sol", description: "GPT-6 model for complex coding and agentic workflows.", category: .Reasoning, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5.6", name: "Claude Opus 5.6", description: "Claude model for agentic coding with always-on adaptive thinking.", category: .Reasoning, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5", description: "Claude model for agentic coding with always-on adaptive thinking.", category: .Reasoning, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6-astra", name: "GPT 6 Astra", description: "OpenAI's flagship model for complex reasoning and coding.", category: .Reasoning, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", description: "Efficient open-weight model for coding and reasoning with native vision.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "nex-agi/nex-n2.5-mini:free", name: "Nex N2.5 Mini (Free)", description: "Free open-weight model for agentic coding tasks.", category: .Smart, provider: .Openrouter, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "inclusionai/ling-3.0-tiny:free", name: "Ling 3.0 Tiny (Free)", description: "Current fast open-weight model available on OpenRouter's free tier.", category: .Fast, provider: .Openrouter, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "cohere/north-mini-code:free", name: "North Mini Code (Free)", description: "Free open-weight model optimized for coding and terminal tasks.", category: .Fast, provider: .Openrouter, context_length: 256000, cost: .Free, zen_api_type: .None },
+        Model { id: "nvidia/nemotron-3.5-lightning:free", name: "Nemotron 3.5 Lightning (Free)", description: "High-throughput open reasoning model on OpenRouter's free tier.", category: .Fast, provider: .Openrouter, context_length: 1000000, cost: .Free, zen_api_type: .None },
+        Model { id: "nvidia/nemotron-3-ultra-550b-a55b:free", name: "Nemotron 3 Ultra (Free)", description: "Large open reasoning model available on OpenRouter's free tier.", category: .Reasoning, provider: .Openrouter, context_length: 1000000, cost: .Free, zen_api_type: .None },
+        Model { id: "poolside/laguna-s-2.1:free", name: "Laguna S 2.1 (Free)", description: "Open-weight coding model for long-horizon agentic work.", category: .Reasoning, provider: .Openrouter, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4-flash-0731", name: "DeepSeek V4 Flash 0731", description: "Latest fast DeepSeek V4 checkpoint with a one-million-token context window.", category: .Fast, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "minimax/minimax-m3", name: "MiniMax M3", description: "Current open-weight MiniMax model for efficient agentic tasks.", category: .Smart, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "z-ai/glm-5.2", name: "GLM 5.2", description: "Open-weight GLM model for complex coding and tool-use workflows.", category: .Smart, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "z-ai/glm-5.3", name: "GLM 5.3", description: "Latest open-weight GLM model for coding, reasoning, and tool use.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "z-ai/glm-5.3-flash", name: "GLM 5.3 Flash", description: "Open-weight multimodal GLM model optimized for efficient agentic coding.", category: .Smart, provider: .Openrouter, context_length: 1310720, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "qwen/qwen3.6-27b", name: "Qwen 3.6 27B", description: "Apache-licensed dense Qwen model for coding and reasoning.", category: .Smart, provider: .Openrouter, context_length: 262144, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "qwen/qwen3.8-2.4t-a95b", name: "Qwen 3.8 2.4T A95B", description: "Latest open-weight Qwen mixture-of-experts model for tools and reasoning.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .Premium, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813", description: "GA release of DeepSeek V4 Pro for complex agentic tasks.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "moonshotai/kimi-k3", name: "Kimi K3", description: "Latest Kimi model for long-context coding and agentic work.", category: .Reasoning, provider: .Openrouter, context_length: 1048576, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-luna", name: "GPT 5.6 Luna", description: "Fast, economical model from OpenAI's latest GPT 5.6 family.", category: .Fast, provider: .Openrouter, context_length: 1050000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-terra", name: "GPT 5.6 Terra", description: "Balanced model from OpenAI's latest GPT 5.6 family.", category: .Smart, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-sol", name: "GPT 5.6 Sol", description: "Most capable model in OpenAI's latest GPT 5.6 family.", category: .Reasoning, provider: .Openrouter, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-sonnet-5", name: "Claude Sonnet 5", description: "Latest balanced Claude model for harder coding tasks.", category: .Smart, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5", name: "Claude Opus 5", description: "Latest top-tier Claude model for complex reasoning.", category: .Reasoning, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5.1", name: "Claude Fable 5.1", description: "Anthropic's latest model for demanding reasoning and long-running agents.", category: .Reasoning, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5", name: "Claude Fable 5", description: "Anthropic's most capable widely available model for long-running agents.", category: .Reasoning, provider: .Openrouter, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+    ]
+}
+
+pub fn vercel_ai_gateway_models() -> Vec<Model> {
+    [
+        Model { id: "mistral/mistral-5-flash", name: "Mistral 5 Flash (Preview)", description: "Open-weight multimodal reasoning model for coding and agentic work.", category: .Fast, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "mistral/mistral-5-nano", name: "Mistral 5 Nano (Preview)", description: "Compact open-weight reasoning model for low-latency coding tasks.", category: .Fast, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "alibaba/qwen4-35b-a3b", name: "Qwen4 35B A3B", description: "Open-weight multimodal model for coding and long-context work.", category: .Smart, provider: .VercelAiGateway, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "recursive/flint-v1.1", name: "Flint 1.1 (Free)", description: "Open-weight reasoning model for coding and tool use.", category: .Reasoning, provider: .VercelAiGateway, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash 1214", description: "Updated open-weight DeepSeek checkpoint for coding and tool use.", category: .Fast, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6.3-astra", name: "GPT 6.3 Astra", description: "OpenAI flagship for complex reasoning, coding, and agentic work.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6.2-astra", name: "GPT 6.2 Astra", description: "OpenAI flagship for complex engineering, reasoning, and agentic work.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6.2-sol", name: "GPT 6.2 Sol", description: "Efficient OpenAI model for everyday coding and agentic workflows.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5.2", name: "Claude Fable 5.2", description: "Anthropic's newest model for demanding reasoning and long-horizon agents.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "tencent/hy4", name: "Tencent Hy4", description: "Open-weight model for coding agents and long-horizon tool use.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6.1-terra", name: "GPT 6.1 Terra", description: "Fast OpenAI model for visual reasoning, coding, and everyday agentic work.", category: .Smart, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", description: "Open-weight multimodal reasoning model for long-horizon coding.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1048576, cost: .Premium, zen_api_type: .None },
+        Model { id: "minimax/minimax-m3.1-flash", name: "MiniMax M3.1 Flash", description: "Open-weight multimodal model for fast coding and agentic tasks.", category: .Fast, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017", description: "October checkpoint of the open-weight DeepSeek V4.1 Flash model.", category: .Fast, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5", description: "Fast Claude model for coding and high-volume tasks.", category: .Fast, provider: .VercelAiGateway, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6.1-sol", name: "GPT 6.1 Sol", description: "Updated Sol model for coding, agents, and professional work.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-sonnet-5.6", name: "Claude Sonnet 5.6", description: "Balanced Claude model for fast coding and agentic tasks.", category: .Smart, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5", description: "Balanced Claude model for fast coding and agentic tasks.", category: .Smart, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "xiaomi/mimo-v2.6-flash", name: "MiMo V2.6 Flash", description: "Xiaomi's open-source mixture-of-experts model with long-context support.", category: .Fast, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6-luna", name: "GPT 6 Luna", description: "Efficient GPT-6 model for focused, high-volume tasks.", category: .Fast, provider: .VercelAiGateway, context_length: 1050000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6-sol", name: "GPT 6 Sol", description: "GPT-6 model for complex coding and agentic workflows.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5.6", name: "Claude Opus 5.6", description: "Claude model for agentic coding with always-on adaptive thinking.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5", description: "Claude model for agentic coding with always-on adaptive thinking.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6-astra", name: "GPT 6 Astra", description: "OpenAI's flagship model for complex reasoning and coding.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", description: "Efficient open-weight model for coding and reasoning with native vision.", category: .Fast, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-luna", name: "GPT 5.6 Luna", description: "Fast, economical model from OpenAI's latest GPT 5.6 family.", category: .Fast, provider: .VercelAiGateway, context_length: 1050000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-terra", name: "GPT 5.6 Terra", description: "Balanced model from OpenAI's latest GPT 5.6 family.", category: .Smart, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-sol", name: "GPT 5.6 Sol", description: "Most capable model in OpenAI's latest GPT 5.6 family.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-sonnet-5", name: "Claude Sonnet 5", description: "Latest balanced Claude model for harder coding tasks.", category: .Smart, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5", name: "Claude Opus 5", description: "Latest top-tier Claude model for complex reasoning.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5.1", name: "Claude Fable 5.1", description: "Anthropic's latest model for demanding reasoning and long-running agents.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5", name: "Claude Fable 5", description: "Anthropic's most capable widely available model for long-running agents.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "thinkingmachines/inkling-2-small", name: "Inkling 2 Small", description: "Open-weight multimodal model for coding and tool use.", category: .Smart, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "meta/muse-spark-open", name: "Muse Spark Open", description: "Meta's open-weight model trained for agentic coding.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1048576, cost: .Premium, zen_api_type: .None },
+        Model { id: "nvidia/nemotron-3.5-super-vl", name: "Nemotron 3.5 Super VL", description: "Open multimodal model with reasoning and tool use.", category: .Smart, provider: .VercelAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "mistral/mistral-large-4", name: "Mistral Large 4", description: "Open-weight multimodal model for coding and agentic work.", category: .Reasoning, provider: .VercelAiGateway, context_length: 524288, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "inclusionai/ling-3.1-flash-free", name: "Ling 3.1 Flash (Free)", description: "Free open-weight reasoning model for quick coding tasks.", category: .Fast, provider: .VercelAiGateway, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "alibaba/qwen3.8-flash", name: "Qwen 3.8 Flash", description: "Open-weight multimodal model for coding and agentic workflows.", category: .Fast, provider: .VercelAiGateway, context_length: 991000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813", description: "GA release of DeepSeek V4 Pro for complex agentic tasks.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "alibaba/qwen3.8-2.4t-a95b", name: "Qwen 3.8 2.4T A95B", description: "Latest open-weight Qwen mixture-of-experts model for tools and reasoning.", category: .Reasoning, provider: .VercelAiGateway, context_length: 262144, cost: .Premium, zen_api_type: .None },
+        Model { id: "zai/glm-5.3", name: "GLM 5.3", description: "Latest open-weight GLM model for coding, reasoning, and tool use.", category: .Reasoning, provider: .VercelAiGateway, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "zai/glm-5.3-flash", name: "GLM 5.3 Flash", description: "Open-weight multimodal GLM model optimized for efficient agentic coding.", category: .Smart, provider: .VercelAiGateway, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "poolside/laguna-s-2.1-free", name: "Laguna S 2.1 (Free)", description: "Open-weight coding model for long-horizon agentic work.", category: .Reasoning, provider: .VercelAiGateway, context_length: 256000, cost: .Free, zen_api_type: .None },
+    ]
+}
+
+pub fn cloudflare_ai_gateway_models() -> Vec<Model> {
+    [
+        Model { id: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash 1214", description: "Updated open-weight DeepSeek checkpoint for coding and tool use.", category: .Fast, provider: .CloudflareAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5.2", name: "Claude Fable 5.2", description: "Anthropic's newest model for demanding reasoning and long-horizon agents.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "reflection-ai/beam-1.0-501b-a23b", name: "Beam 1.0", description: "Open-weight reasoning model for coding and long-running agents.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 262144, cost: .Free, zen_api_type: .None },
+        Model { id: "workers-ai/@cf/openai/gpt-oss-120b", name: "Workers AI GPT OSS 120B", description: "OpenAI's open-weight reasoning model routed through Cloudflare AI Gateway.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 32000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6.3-astra", name: "GPT 6.3 Astra", description: "OpenAI flagship for complex reasoning, coding, and agentic work.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6.2-astra", name: "GPT 6.2 Astra", description: "OpenAI flagship for complex engineering, reasoning, and agentic work.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6.2-sol", name: "GPT 6.2 Sol", description: "Efficient OpenAI model for everyday coding and agentic workflows.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-sonnet-5-6", name: "Claude Sonnet 5.6", description: "Balanced Claude model for fast coding and agentic tasks.", category: .Smart, provider: .CloudflareAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6-luna", name: "GPT 6 Luna", description: "Efficient GPT-6 model for focused, high-volume tasks.", category: .Fast, provider: .CloudflareAiGateway, context_length: 1050000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-6-sol", name: "GPT 6 Sol", description: "GPT-6 model for complex coding and agentic workflows.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6", description: "Claude model for agentic coding with always-on adaptive thinking.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", description: "Claude model for agentic coding with always-on adaptive thinking.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-6-astra", name: "GPT 6 Astra", description: "OpenAI's flagship model for complex reasoning and coding.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-luna", name: "GPT 5.6 Luna", description: "Fast, economical model from OpenAI's latest GPT 5.6 family.", category: .Fast, provider: .CloudflareAiGateway, context_length: 1050000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-terra", name: "GPT 5.6 Terra", description: "Balanced model from OpenAI's latest GPT 5.6 family.", category: .Smart, provider: .CloudflareAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "openai/gpt-5.6-sol", name: "GPT 5.6 Sol", description: "Most capable model in OpenAI's latest GPT 5.6 family.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1050000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-sonnet-5", name: "Claude Sonnet 5", description: "Latest balanced Claude model for harder coding tasks.", category: .Smart, provider: .CloudflareAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-opus-5", name: "Claude Opus 5", description: "Latest top-tier Claude model for complex reasoning.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5-1", name: "Claude Fable 5.1", description: "Anthropic's latest model for demanding reasoning and long-running agents.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "anthropic/claude-fable-5", name: "Claude Fable 5", description: "Anthropic's most capable widely available model for long-running agents.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1000000, cost: .Premium, zen_api_type: .None },
+        Model { id: "meta/muse-spark-open", name: "Muse Spark Open", description: "Meta's open-weight model trained for agentic coding.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1048576, cost: .Premium, zen_api_type: .None },
+        Model { id: "nvidia/nemotron-3.5-super-vl", name: "Nemotron 3.5 Super VL", description: "Open multimodal model with reasoning and tool use.", category: .Smart, provider: .CloudflareAiGateway, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "deepseek/deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813", description: "GA release of DeepSeek V4 Pro for complex agentic tasks.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "alibaba/qwen3.8-2.4t-a95b", name: "Qwen 3.8 2.4T A95B", description: "Latest open-weight Qwen mixture-of-experts model for tools and reasoning.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 262144, cost: .Premium, zen_api_type: .None },
+        Model { id: "zai/glm-5.3", name: "GLM 5.3", description: "Latest open-weight GLM model for coding, reasoning, and tool use.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "zai/glm-5.3-flash", name: "GLM 5.3 Flash", description: "Open-weight multimodal GLM model optimized for efficient agentic coding.", category: .Smart, provider: .CloudflareAiGateway, context_length: 1000000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "poolside/laguna-s-2.1-free", name: "Laguna S 2.1 (Free)", description: "Open-weight coding model for long-horizon agentic work.", category: .Reasoning, provider: .CloudflareAiGateway, context_length: 256000, cost: .Free, zen_api_type: .None },
+    ]
+}
+
+pub fn workers_ai_models() -> Vec<Model> {
+    [
+        Model { id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash 1214", description: "Updated open-weight DeepSeek checkpoint for coding and tool use.", category: .Fast, provider: .WorkersAi, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/thinkingmachines/inkling-2-small", name: "Inkling 2 Small", description: "Open-weight multimodal model for coding and tool use on Workers AI.", category: .Smart, provider: .WorkersAi, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/zai-org/glm-5.3", name: "GLM 5.3", description: "Open-weight flagship model for long-running agentic coding workflows.", category: .Reasoning, provider: .WorkersAi, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/zai-org/glm-5.3-flash", name: "GLM 5.3 Flash", description: "Open-weight multimodal model for efficient reasoning and agentic coding.", category: .Smart, provider: .WorkersAi, context_length: 1310720, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/zai-org/glm-5.2", name: "GLM 5.2", description: "Flagship open-weight coding model with function calling and reasoning.", category: .Reasoning, provider: .WorkersAi, context_length: 262144, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/deepseek-ai/deepseek-v4-flash-0731", name: "DeepSeek V4 Flash 0731", description: "Fast open-weight DeepSeek model with a one-million-token context window.", category: .Fast, provider: .WorkersAi, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/deepseek-ai/deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813", description: "Open-weight DeepSeek model for complex agentic work.", category: .Reasoning, provider: .WorkersAi, context_length: 1048576, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/qwen/qwen3.8-27b", name: "Qwen 3.8 27B", description: "Open-weight vision-language model with reasoning and function calling.", category: .Smart, provider: .WorkersAi, context_length: 262144, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/zai-org/glm-4.7-flash", name: "GLM 4.7 Flash", description: "Fast multilingual open-weight model optimized for tool calling.", category: .Fast, provider: .WorkersAi, context_length: 131072, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", name: "Llama 3.3 70B Fast", description: "Fast open-weight Llama model hosted by Workers AI.", category: .Smart, provider: .WorkersAi, context_length: 24000, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/moonshotai/kimi-k2.7-code", name: "Kimi K2.7 Code", description: "Open-weight coding model with tool calling and structured outputs.", category: .Reasoning, provider: .WorkersAi, context_length: 262144, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/meta/llama-4-scout-17b-16e-instruct", name: "Llama 4 Scout", description: "Open-weight mixture-of-experts model with function calling.", category: .Smart, provider: .WorkersAi, context_length: 131072, cost: .LowerCost, zen_api_type: .None },
+        Model { id: "@cf/openai/gpt-oss-120b", name: "GPT OSS 120B", description: "OpenAI open-weight reasoning model hosted by Workers AI.", category: .Reasoning, provider: .WorkersAi, context_length: 32000, cost: .LowerCost, zen_api_type: .None },
+    ]
+}
+
+pub fn all_models() -> Vec<Model> {
+    let out = opencode_zen_models()
+    out.append_move(move openrouter_models())
+    out.append_move(move vercel_ai_gateway_models())
+    out.append_move(move cloudflare_ai_gateway_models())
+    out.append_move(move workers_ai_models())
+    out
+}
+
+pub fn provider_models(provider: Provider) -> Vec<Model> {
+    match provider {
+        .OpencodeZen => opencode_zen_models(),
+        .Openrouter => openrouter_models(),
+        .VercelAiGateway => vercel_ai_gateway_models(),
+        .CloudflareAiGateway => cloudflare_ai_gateway_models(),
+        .WorkersAi => workers_ai_models(),
+        .Custom => [],
+    }
+}
+
+pub fn provider_default_model(provider: Provider) -> Option<Model> {
+    let models = provider_models(provider)
+    for m in move models {
+        if !m.disabled { return .Some(m) }
+    }
+    .None
+}
+
+pub fn configured_model(provider: Provider, default_model: str) -> Option<Model> {
+    let models = provider_models(provider)
+    for m in move models {
+        if m.id == default_model && !m.disabled { return .Some(m) }
+    }
+    .None
+}
+
+pub fn sort_models_by_cost(move models: Vec<Model>) -> Vec<Model> {
+    models.sort_by { a, b =>
+        let c = a.cost.rank().cmp(b.cost.rank())
+        if c is .Equal {
+            let k = a.category.rank().cmp(b.category.rank())
+            if k is .Equal { a.name.cmp(b.name) } else { k }
+        } else { c }
+    }
+    models
+}
+
+pub fn find_model_in(provider: Provider, id: str) -> Option<Model> {
+    let models = provider_models(provider)
+    for m in move models {
+        if m.id == id { return .Some(m) }
+    }
+    .None
+}
+
+pub fn find_any_model(id: str) -> Option<Model> {
+    let models = all_models()
+    for m in move models {
+        if m.id == id { return .Some(m) }
+    }
+    .None
+}

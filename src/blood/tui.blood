@@ -1,0 +1,1625 @@
+/// Interactive full-screen TUI, ported from src/cli.ts using Blood's tui package.
+namespace magic_shell_tui
+
+pub enum TuiMsg {
+    Noop,
+    Translated { ok: bool, text: str, query: str },
+    Executed { ok: bool, text: str, exit_code: i32, input: str, command: str, execution_kind: str },
+}
+
+enum TuiJob {
+    Translate {
+        query: str,
+        api_key: str,
+        model: magic_shell.Model,
+        custom: Option<magic_shell.CustomModel>,
+        custom_api_key: str,
+        system_prompt: str,
+        cf_account: str,
+        cf_gateway: str,
+        config: magic_shell.Config,
+    },
+    Execute {
+        command: str,
+        input: str,
+        shell_cmd: std.sys.Command,
+        execution_kind: str,
+    },
+}
+
+@derive(Copy, Eq)
+enum TuiKind {
+    User,
+    Assistant,
+    Result,
+    System,
+}
+
+struct TuiMessage {
+    kind: TuiKind,
+    text: str,
+    command: str,
+    safety: Option<magic_shell.SafetyAnalysis>,
+    expanded: bool,
+    exit_code: Option<i32>,
+    execution_kind: str,
+}
+
+struct TuiPending {
+    command: str,
+    severity: magic_shell.SafetySeverity,
+    reason: str,
+}
+
+@derive(Copy, Eq)
+enum TuiModalKind {
+    Palette,
+    Provider,
+    Model,
+    Theme,
+    Safety,
+    Thinking,
+    ApiKey,
+}
+
+struct TuiModalItem {
+    label: str,
+    value: str,
+}
+
+struct TuiModal {
+    kind: TuiModalKind,
+    title: str,
+    items: Vec<TuiModalItem>,
+    selected: u64,
+    saved_input: str,
+    api_provider: Option<magic_shell.Provider>,
+}
+
+struct TuiState {
+    config: magic_shell.Config,
+    input: tui.TextInputState,
+    modal: Option<TuiModal>,
+    pending: Option<TuiPending>,
+    messages: Vec<TuiMessage>,
+    cwd: str,
+    dry_run: bool,
+    history: Vec<magic_shell.HistoryEntry>,
+    last_result: Option<u64>,
+    leader: bool,
+    busy: str,
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+fn tui_model_label(config: magic_shell.Config) -> str needs { std.sys.Fs, std.sys.Env } {
+    if magic_shell.get_custom_model(config.default_model) is .Some(custom) {
+        return custom.name
+    }
+    if magic_shell.configured_model(config.provider, config.default_model) is .Some(model) {
+        return model.name
+    }
+    config.default_model.clone()
+}
+
+fn tui_provider_label(config: magic_shell.Config) -> str needs { std.sys.Fs, std.sys.Env } {
+    if magic_shell.get_custom_model(config.default_model) is .Some(_) {
+        return "Custom"
+    }
+    config.provider.display_name()
+}
+
+fn tui_push(mut s: TuiState, kind: TuiKind, text: str) {
+    s.messages.push(TuiMessage {
+        kind,
+        text: text.clone(),
+        command: "",
+        safety: .None,
+        expanded: false,
+        exit_code: .None,
+        execution_kind: "",
+    })
+}
+
+fn tui_push_system(mut s: TuiState, text: str) {
+    tui_push(mut s, .System, text)
+}
+
+fn tui_truncate(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    let cut = text.floor_char_boundary(max)
+    "${text[0..cut]}…"
+}
+
+fn tui_config_summary(config: magic_shell.Config) -> str {
+    let lines: Vec<str> = []
+    lines.push("Config:")
+    lines.push("  Provider: ${config.provider.display_name()}")
+    lines.push("  Default model: ${config.default_model}")
+    lines.push("  Thinking: ${config.thinking_level.label()}")
+    lines.push("  Safety: ${config.safety_level.label()}")
+    lines.push("  Theme: ${config.theme}")
+    lines.push("  Dry run by default: ${config.dry_run_by_default}")
+    lines.push("  Repo context: ${config.repo_context}")
+    lines.push("  Auto-update: ${config.auto_update}")
+    lines.push("  Update check: ${config.check_for_updates}")
+    if config.cloudflare_account_id.len() > 0 {
+        lines.push("  Cloudflare account: ${config.cloudflare_account_id}")
+    }
+    std.text.join(lines, "\n")
+}
+
+fn tui_history_text(history: Vec<magic_shell.HistoryEntry>) -> str {
+    if history.len() == 0 { return "No history yet." }
+    let start = if history.len() > 10 { history.len() - 10 } else { 0 }
+    let recent = history.slice(start, history.len())
+    let lines: Vec<str> = []
+    let n: u64 = 1
+    for entry in recent {
+        lines.push("${n}. $$ ${entry.command}")
+        n += 1
+    }
+    std.text.join(lines, "\n")
+}
+
+fn tui_help_text() -> str {
+    return r#"Commands:
+  /models, /model      Select model
+  /providers, /provider Switch provider
+  /themes, /theme      Select theme (CLI colors)
+  /safety              Select safety level
+  /thinking, /think    Select thinking level
+  /dry                 Toggle dry-run mode
+  /repo                Toggle project context
+  /config              Show config
+  /history             Show history
+  /update              Check for updates
+  /auto-update         Toggle automatic updates
+  /clear               Clear chat
+  /help                Show help
+  /exit, /quit         Exit
+
+Keys:
+  Ctrl+P palette   Ctrl+X M model   Ctrl+X T theme   Ctrl+X Q exit
+  Ctrl+Y safety    Ctrl+T thinking  Ctrl+D exit
+  Enter submit/run  e edit pending command  o expand last output  Esc cancel"#
+}
+
+// ---------------------------------------------------------------------------
+// State setup and rendering
+// ---------------------------------------------------------------------------
+
+fn tui_new_state() -> TuiState needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.FsSys } {
+    let config = magic_shell.load_config()
+    let history = magic_shell.load_history()
+    let cwd = magic_shell.current_dir() ?? "/"
+    let messages: Vec<TuiMessage> = []
+    let welcome = "Ready. Using ${tui_provider_label(config)}.\nType what you want to do, or press Ctrl+P for Commands."
+    messages.push(TuiMessage {
+        kind: .System,
+        text: welcome,
+        command: "",
+        safety: .None,
+        expanded: false,
+        exit_code: .None,
+        execution_kind: "",
+    })
+    if magic_shell.cached_update_banner() is .Some(update) {
+        messages.push(TuiMessage {
+            kind: .System,
+            text: magic_shell.format_update_message_for_tui(update, config.auto_update),
+            command: "",
+            safety: .None,
+            expanded: false,
+            exit_code: .None,
+            execution_kind: "",
+        })
+    }
+    let dry_run = config.dry_run_by_default
+    TuiState {
+        config,
+        input: tui.TextInputState.single_line(),
+        modal: .None,
+        pending: .None,
+        messages,
+        cwd,
+        dry_run,
+        history,
+        last_result: .None,
+        leader: false,
+        busy: "",
+    }
+}
+
+fn tui_draw_message<Msg>(mut v: tui.View<Msg>, msg: TuiMessage) {
+    match msg.kind {
+        .User => {
+            v.text("You", .{ bold: true })
+            v.text_untrusted("  ${msg.text}", .{})
+        },
+        .Assistant => {
+            v.text("magic-shell", .{ bold: true })
+            if msg.command.len() > 0 {
+                v.text_untrusted("  $ ${msg.command}", .{ bold: true })
+            }
+            if msg.safety is .Some(safety) {
+                if safety.is_dangerous {
+                    let reason = safety.reason ?? magic_shell.severity_message(safety.severity)
+                    v.text_untrusted("  [${std.text.upper(safety.severity.label())}] ${reason}", .{})
+                } else {
+                    v.text("  ✓ Command appears safe", .{ dim: true })
+                }
+            }
+        },
+        .Result => {
+            let header = "result"
+            if msg.execution_kind.len() > 0 {
+                header = "result (${msg.execution_kind})"
+            }
+            if msg.exit_code is .Some(code) {
+                header = "${header} exit ${code}"
+            }
+            v.text(header, .{ dim: true })
+            let text = if msg.text.len() == 0 { "(no output)" } else { msg.text }
+            let lines = text.split("\n")
+            let max_lines: u64 = if msg.expanded { lines.len() } else { if lines.len() > 4 { 4 } else { lines.len() } }
+            for i in 0..max_lines {
+                v.text_untrusted("  ${lines[i]}", .{})
+            }
+            if lines.len() > max_lines {
+                v.text("  … ${lines.len() - max_lines} more lines (press o)", .{ dim: true })
+            }
+        },
+        .System => {
+            v.text_untrusted(msg.text, .{ dim: true })
+        },
+    }
+}
+
+fn tui_filter_items(items: Vec<TuiModalItem>, query: str) -> Vec<TuiModalItem> {
+    let q = std.text.lower(query.trim())
+    let out: Vec<TuiModalItem> = []
+    for item in items.view_of() {
+        if q.len() == 0
+            || std.text.lower(item.label).contains(q)
+            || std.text.lower(item.value).contains(q) {
+            out.push(item.clone())
+        }
+    }
+    out
+}
+
+fn tui_slash_matches(input: str) -> Vec<str> {
+    let prefix = std.text.lower(input.trim())
+    let all: [str; 17] = [
+        "/help", "/models", "/model", "/providers", "/provider", "/themes", "/theme",
+        "/safety", "/thinking", "/think", "/dry", "/repo", "/config", "/history",
+        "/update", "/auto-update", "/clear",
+    ]
+    let out: Vec<str> = []
+    for cmd in all {
+        if cmd.starts_with(prefix) { out.push(cmd.clone()) }
+    }
+    out
+}
+
+fn tui_draw_inner(mut s: TuiState, mut v: tui.View<TuiMsg>) needs { std.sys.Fs, std.sys.Env } {
+    let status_left = "${tui_provider_label(s.config)} · ${tui_model_label(s.config)}"
+    let status_right = "[${s.config.safety_level.label()}] [Think:${s.config.thinking_level.label()}]"
+    if s.dry_run { status_right = "${status_right} [DRY RUN]" }
+    if s.config.repo_context { status_right = "${status_right} [Repo]" }
+
+    v.col_keyed("root", width: .Fill, height: .Fill) { mut v =>
+        v.row_keyed("header", width: .Fill, height: .fixed(1), padding: .x(1)) { mut v =>
+            v.text("magic-shell", .{ bold: true })
+            v.text("  Blood port", .{ dim: true })
+            v.spacer(.Fill, .fixed(1))
+            v.text("${s.cwd}", .{ dim: true })
+        }
+        tui.kit.status_bar(mut v, "status", status_left, status_right)
+
+        v.scroll("chat", .{ height: .Fill, padding: .x(1) }, { mut v =>
+            for msg in s.messages.view_of() {
+                tui_draw_message(mut v, msg.clone())
+            }
+        })
+
+        if s.modal is .Some(modal) {
+            let filtered = tui_filter_items(modal.items, s.input.text())
+            let selected = if modal.selected < filtered.len() { modal.selected } else { 0 }
+            v.col_keyed("modal", tui.Box { width: .Fill, height: .fixed(12), border: .Single, padding: .x(1), clip: true }) { mut v =>
+                v.text_untrusted(modal.title, .{ bold: true })
+                if filtered.len() == 0 {
+                    v.text("  No matches", .{ dim: true })
+                } else {
+                    let start = if selected > 4 { selected - 4 } else { 0 }
+                    let end = if start + 8 < filtered.len() { start + 8 } else { filtered.len() }
+                    for i in start..end {
+                        let marker = if i == selected { "› " } else { "  " }
+                        let line = "${marker}${filtered[i].label}"
+                        if i == selected {
+                            v.text_untrusted(line, .{ bold: true })
+                        } else {
+                            v.text_untrusted(line, .{ dim: true })
+                        }
+                    }
+                }
+            }
+        } else if s.pending is .Some(pending) {
+            v.col_keyed("confirm", tui.Box { width: .Fill, height: .fixed(5), border: .Single, padding: .x(1), clip: true }) { mut v =>
+                v.text("Run this command?", .{ bold: true })
+                v.text_untrusted("  ${pending.command}", .{ bold: true })
+                v.text("  Enter execute · e edit · c copy · Esc cancel", .{ dim: true })
+            }
+        } else if s.input.text().starts_with("/") && !s.input.text().contains(" ") {
+            let matches = tui_slash_matches(s.input.text())
+            if matches.len() > 0 {
+                v.col_keyed("slash", tui.Box { width: .Fill, height: .fixed(5), border: .Single, padding: .x(1), clip: true }) { mut v =>
+                    let count = if matches.len() > 3 { 3 } else { matches.len() }
+                    for i in 0..count {
+                        v.text_untrusted("  ${matches[i]}", .{ dim: true })
+                    }
+                }
+            }
+        }
+
+        let placeholder = if s.modal is .Some(modal) && modal.kind == .ApiKey {
+            "Enter API key (hidden)…"
+        } else if s.modal is .Some(modal) && modal.kind != .Palette {
+            "Filter…"
+        } else if s.modal is .Some(_) {
+            "Type to filter commands…"
+        } else if s.pending is .Some(_) {
+            "Enter to run, e to edit, Esc to cancel"
+        } else {
+            "Describe what you want to do…"
+        }
+        if s.busy.len() > 0 {
+            let frames: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+            let frame = (std.perf.now_ns() / 90_000_000) % 10
+            v.row_keyed("busy", width: .Fill, height: .fixed(1), padding: .x(1)) { mut v =>
+                v.text("${frames[frame]} ${s.busy}", .{ bold: true })
+            }
+        }
+        v.box_keyed("inputbox", tui.Box { width: .Fill, height: .fixed(3), border: .Single, padding: .x(1) }) { mut v =>
+            if s.modal is .Some(modal) && modal.kind == .ApiKey {
+                let raw = s.input.text()
+                let masked = ""
+                for _ in 0..raw.len() {
+                    masked = "${masked}•"
+                }
+                if masked.len() == 0 {
+                    v.input_box("prompt_mask", placeholder, tui.InputOptions { dim: true })
+                } else {
+                    v.input_box("prompt_mask", masked, tui.InputOptions { bold: true })
+                }
+            } else {
+                tui.text_input(mut v, "prompt", mut s.input, placeholder, .{})
+            }
+        }
+        tui.kit.key_hints(mut v, "hints", [
+            tui.kit.KeyHint { key: "Enter", label: "send" },
+            tui.kit.KeyHint { key: "Ctrl+P", label: "commands" },
+            tui.kit.KeyHint { key: "Tab", label: "focus" },
+            tui.kit.KeyHint { key: "Esc", label: "cancel" },
+            tui.kit.KeyHint { key: "Ctrl+D", label: "exit" },
+        ])
+    }
+}
+
+fn tui_hex_digit(b: u8) -> u32 {
+    if b >= '0' && b <= '9' { return (b - '0').to_u32() }
+    if b >= 'a' && b <= 'f' { return (b - 'a').to_u32() + 10 }
+    if b >= 'A' && b <= 'F' { return (b - 'A').to_u32() + 10 }
+    0
+}
+
+fn tui_hex_color(hex: str) -> tui.Color {
+    if hex.len() < 7 || hex.byte(0) != '#' { return tui.Color.default() }
+    let value = tui_hex_digit(hex.byte(1)) * 16 * 16 * 16 * 16 * 16
+        + tui_hex_digit(hex.byte(2)) * 16 * 16 * 16 * 16
+        + tui_hex_digit(hex.byte(3)) * 16 * 16 * 16
+        + tui_hex_digit(hex.byte(4)) * 16 * 16
+        + tui_hex_digit(hex.byte(5)) * 16
+        + tui_hex_digit(hex.byte(6))
+    tui.Color.hex(value)
+}
+
+fn tui_theme_for(theme_name: str) -> tui.Theme {
+    let t = magic_shell.theme_colors(theme_name)
+    let base = tui.Theme.dark(terminal.ColorDepth.Truecolor)
+    tui.Theme {
+        sunken: tui_hex_color(t.background_element),
+        base: tui_hex_color(t.background),
+        raised: tui_hex_color(t.background_panel),
+        overlay: tui_hex_color(t.background_panel),
+        selected: tui_hex_color(t.background_element),
+        text: tui.InkPen { foreground: tui_hex_color(t.text), attributes: base.text.attributes },
+        title: tui.InkPen { foreground: tui_hex_color(t.primary), attributes: base.title.attributes },
+        quiet: tui.InkPen { foreground: tui_hex_color(t.text_muted), attributes: base.quiet.attributes },
+        faint: tui.InkPen { foreground: tui_hex_color(t.text_muted), attributes: base.faint.attributes },
+        accent: tui.InkPen { foreground: tui_hex_color(t.accent), attributes: base.accent.attributes },
+        link: tui.InkPen { foreground: tui_hex_color(t.info), attributes: base.link.attributes },
+        ok: tui.InkPen { foreground: tui_hex_color(t.success), attributes: base.ok.attributes },
+        warn: tui.InkPen { foreground: tui_hex_color(t.warning), attributes: base.warn.attributes },
+        danger: tui.InkPen { foreground: tui_hex_color(t.error), attributes: base.danger.attributes },
+        border: tui_hex_color(t.border),
+        border_focus: tui_hex_color(t.border_active),
+        depth: base.depth,
+        mode: base.mode,
+    }
+}
+
+fn tui_draw(mut s: TuiState, mut v: tui.View<TuiMsg>) needs { std.sys.Fs, std.sys.Env } {
+    let theme = tui_theme_for(magic_shell.active_theme_name(s.config))
+    v.with_theme(theme, { mut v => tui_draw_inner(mut s, mut v) })
+}
+
+// ---------------------------------------------------------------------------
+// Modal construction
+// ---------------------------------------------------------------------------
+
+fn tui_palette_items() -> Vec<TuiModalItem> {
+    let items: Vec<TuiModalItem> = []
+    items.push(TuiModalItem { label: "Change Model", value: "model" })
+    items.push(TuiModalItem { label: "Switch Provider", value: "provider" })
+    items.push(TuiModalItem { label: "Toggle Dry Run", value: "dry" })
+    items.push(TuiModalItem { label: "Select Safety Level", value: "safety" })
+    items.push(TuiModalItem { label: "Select Thinking Level", value: "thinking" })
+    items.push(TuiModalItem { label: "Toggle Project Context", value: "repo" })
+    items.push(TuiModalItem { label: "Check for Updates", value: "update" })
+    items.push(TuiModalItem { label: "Toggle Auto-Update", value: "auto-update" })
+    items.push(TuiModalItem { label: "Show Config", value: "config" })
+    items.push(TuiModalItem { label: "Show History", value: "history" })
+    items.push(TuiModalItem { label: "Change Theme", value: "theme" })
+    items.push(TuiModalItem { label: "Clear Chat", value: "clear" })
+    items.push(TuiModalItem { label: "Show Help", value: "help" })
+    items.push(TuiModalItem { label: "Exit", value: "exit" })
+    items
+}
+
+fn tui_provider_items() -> Vec<TuiModalItem> {
+    let items: Vec<TuiModalItem> = []
+    for p in magic_shell.Provider.builtin_all() {
+        items.push(TuiModalItem { label: p.display_name(), value: p.slug() })
+    }
+    items
+}
+
+fn tui_model_items(provider: magic_shell.Provider) -> Vec<TuiModalItem> needs { std.sys.Fs, std.sys.Env } {
+    let items: Vec<TuiModalItem> = []
+    let sorted = magic_shell.sort_models_by_cost(magic_shell.provider_models(provider))
+    for model in sorted {
+        if model.disabled { continue }
+        let label = "${model.name}  [${model.cost.label()}]  ${model.id}"
+        items.push(TuiModalItem { label, value: "b:${model.id}" })
+    }
+    let custom = magic_shell.get_custom_models()
+    custom.sort_by { a, b => a.name.cmp(b.name) }
+    for model in custom {
+        items.push(TuiModalItem { label: "${model.name}  [custom]  ${model.id}", value: "c:${model.id}" })
+    }
+    items
+}
+
+fn tui_theme_items() -> Vec<TuiModalItem> {
+    let items: Vec<TuiModalItem> = []
+    for name in magic_shell.theme_names() {
+        items.push(TuiModalItem { label: name.clone(), value: name.clone() })
+    }
+    items
+}
+
+fn tui_safety_items() -> Vec<TuiModalItem> {
+    [
+        TuiModalItem { label: "strict — flag every matched pattern", value: "strict" },
+        TuiModalItem { label: "moderate — flag high and critical commands", value: "moderate" },
+        TuiModalItem { label: "relaxed — flag only critical commands", value: "relaxed" },
+    ]
+}
+
+fn tui_thinking_items() -> Vec<TuiModalItem> {
+    [
+        TuiModalItem { label: "low", value: "low" },
+        TuiModalItem { label: "medium", value: "medium" },
+        TuiModalItem { label: "high", value: "high" },
+        TuiModalItem { label: "off", value: "off" },
+    ]
+}
+
+fn tui_open_modal(mut s: TuiState, kind: TuiModalKind) needs { std.sys.Fs, std.sys.Env } {
+    let title = ""
+    let items: Vec<TuiModalItem> = []
+    match kind {
+        .Palette => {
+            title = "Command Palette"
+            items = tui_palette_items()
+        },
+        .Provider => {
+            title = "Select Provider"
+            items = tui_provider_items()
+        },
+        .Model => {
+            title = "Select Model"
+            items = tui_model_items(s.config.provider)
+        },
+        .Theme => {
+            title = "Select Theme"
+            items = tui_theme_items()
+        },
+        .Safety => {
+            title = "Select Safety Level"
+            items = tui_safety_items()
+        },
+        .Thinking => {
+            title = "Select Thinking Level"
+            items = tui_thinking_items()
+        },
+        .ApiKey => {
+            title = "Enter API Key"
+            items = []
+        },
+    }
+    // Preselect the current value where practical.
+    let selected = 0
+    let saved = s.input.text()
+    if kind == .Model {
+        for i in 0..items.len() {
+            if items[i].value == "b:${s.config.default_model}" || items[i].value == "c:${s.config.default_model}" {
+                selected = i
+            }
+        }
+    } else if kind == .Theme {
+        for i in 0..items.len() {
+            if items[i].value == s.config.theme { selected = i }
+        }
+    } else if kind == .Safety {
+        for i in 0..items.len() {
+            if items[i].value == s.config.safety_level.label() { selected = i }
+        }
+    } else if kind == .Thinking {
+        for i in 0..items.len() {
+            if items[i].value == s.config.thinking_level.label() { selected = i }
+        }
+    }
+    s.modal = .Some(TuiModal {
+        kind,
+        title,
+        items,
+        selected,
+        saved_input: saved,
+        api_provider: .None,
+    })
+    s.input.clear()
+}
+
+fn tui_open_api_key_modal(mut s: TuiState, provider: magic_shell.Provider) {
+    let saved = s.input.text()
+    s.modal = .Some(TuiModal {
+        kind: .ApiKey,
+        title: "API Key for ${provider.display_name()}",
+        items: [],
+        selected: 0,
+        saved_input: saved,
+        api_provider: .Some(provider),
+    })
+    s.input.clear()
+}
+
+fn tui_close_modal(mut s: TuiState) {
+    let opt = std.mem.take(mut s.modal)
+    if opt is .Some(modal) {
+        if modal.saved_input.len() > 0 {
+            s.input.set_text(modal.saved_input)
+        } else {
+            s.input.clear()
+        }
+    }
+    s.modal = .None
+}
+
+fn tui_cancel_pending(mut s: TuiState) {
+    let opt = std.mem.take(mut s.pending)
+    if opt is .Some(_) {
+        tui_push_system(mut s, "Cancelled.")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Command execution and translation
+// ---------------------------------------------------------------------------
+
+fn tui_is_direct_command(text: str) -> bool {
+    let trimmed = text.trim()
+    let parts = trimmed.split(" ")
+    if parts.len() == 0 { return false }
+    let first = parts[0]
+    let direct = ["ls", "pwd", "cat", "echo", "mkdir", "touch", "rm", "cp", "mv", "git", "npm", "bun", "node", "python", "pip", "brew", "apt", "docker", "kubectl", "cd"]
+    for cmd in direct {
+        if first == cmd { return true }
+    }
+    trimmed.starts_with("./") || trimmed.starts_with("~/")
+}
+
+fn tui_copy_with(program: str, args: Vec<str>, text: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for arg in args {
+        std.sys.arg(mut cmd, arg)
+    }
+    let child = std.sys.spawn_stdin(cmd) ?? { return false }
+    let wrote = try {
+        child.write_all(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !wrote {
+        std.sys.PipeChild.abort(move child)
+        return false
+    }
+    let out = try {
+        std.sys.PipeChild.close(move child)?
+    } catch {
+        std.sys.IoError { .. } => { return false }
+    }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+fn tui_copy_to_clipboard(text: str) -> bool needs { std.sys.Process } {
+    match magic_shell.detect_platform() {
+        .Macos => tui_copy_with("pbcopy", [], text),
+        .Linux => {
+            if tui_copy_with("wl-copy", [], text) { return true }
+            if tui_copy_with("xclip", ["-selection".clone(), "clipboard".clone()], text) { return true }
+            tui_copy_with("xsel", ["--clipboard".clone(), "--input".clone()], text)
+        },
+        .Windows => tui_copy_with("clip", [], text),
+        .Unknown => false,
+    }
+}
+
+fn tui_change_dir(mut s: TuiState, text: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let rest = text[2..].trim()
+    let home = magic_shell.home_dir()
+    let target = ""
+    if rest.len() == 0 || rest == "~" {
+        target = home
+    } else if rest.starts_with("~/") {
+        target = std.path.join(home, rest[2..].clone())
+    } else if rest.starts_with("/") {
+        target = rest.clone()
+    } else {
+        target = std.path.join(s.cwd, rest)
+    }
+    let normalized = std.path.normalize(target)
+    if std.sys.Fs.exists(normalized) ?? false {
+        s.cwd = normalized
+        tui_push_system(mut s, "cwd: ${s.cwd}")
+        return true
+    }
+    tui_push_system(mut s, "cd: no such directory: ${normalized}")
+    false
+}
+
+fn tui_dry_run_message(mut s: TuiState, command: str) {
+    s.messages.push(TuiMessage {
+        kind: .Result,
+        text: "Would execute: ${command}",
+        command: "",
+        safety: .None,
+        expanded: false,
+        exit_code: .None,
+        execution_kind: "dry-run",
+    })
+    s.last_result = if s.messages.len() > 0 { .Some(s.messages.len() - 1) } else { .None }
+}
+
+fn tui_enqueue_execute(mut s: TuiState, command: str, input: str, kind: str, jobs: std.sync.Sink<TuiJob>) needs { std.sys.Env } {
+    if kind == "dry-run" {
+        tui_dry_run_message(mut s, command)
+        return
+    }
+    s.busy = "Running command…".clone()
+    let shell_cmd = std.sys.shell_command(command.clone())
+    std.sys.in_dir(mut shell_cmd, s.cwd)
+    let job = TuiJob.Execute {
+        command: command.clone(),
+        input: input.clone(),
+        shell_cmd,
+        execution_kind: kind.clone(),
+    }
+    match jobs.try_send(job) {
+        .Ok(_) => {},
+        .Err(_) => {
+            s.busy = ""
+            tui_push_system(mut s, "Error: could not queue the command.")
+        },
+    }
+}
+
+fn tui_enqueue_translate(mut s: TuiState, query: str, jobs: std.sync.Sink<TuiJob>) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let config = s.config.clone()
+    let api_key = magic_shell.get_api_key(config.provider)
+    let custom = magic_shell.get_custom_model(config.default_model)
+    let builtin: Option<magic_shell.Model> = .None
+    if custom is .None {
+        builtin = magic_shell.configured_model(config.provider, config.default_model)
+    }
+    if custom is .None && builtin is .None {
+        tui_push_system(mut s, "Error: No supported default model configured. Run msh --setup or /model.")
+        return
+    }
+    if custom is .None && api_key.len() == 0 {
+        tui_push_system(mut s, "Error: No API key configured. Run msh --setup or choose /provider.")
+        return
+    }
+    let model = builtin ?? magic_shell.Model {
+        id: "",
+        name: "",
+        description: "",
+        category: .Fast,
+        provider: .Custom,
+        context_length: 0,
+        cost: .Free,
+    }
+    let label = if custom is .Some(entry) { entry.name.clone() } else { model.name.clone() }
+    let custom_api_key = match custom {
+        .Some(entry) => magic_shell.get_custom_model_api_key(entry),
+        .None => "".clone(),
+    }
+    let system_prompt = magic_shell.prepare_system_prompt(s.cwd, s.history.clone(), config.repo_context)
+    let (cf_account, cf_gateway) = magic_shell.cloudflare_settings(config)
+    s.busy = "Translating with ${label}…".clone()
+    let job = TuiJob.Translate {
+        query: query.clone(),
+        api_key,
+        model,
+        custom,
+        custom_api_key,
+        system_prompt,
+        cf_account,
+        cf_gateway,
+        config,
+    }
+    match jobs.try_send(job) {
+        .Ok(_) => {},
+        .Err(_) => {
+            s.busy = ""
+            tui_push_system(mut s, "Error: could not queue the translation.")
+        },
+    }
+}
+
+fn tui_run_direct(mut s: TuiState, text: str, jobs: std.sync.Sink<TuiJob>) needs { std.sys.Fs, std.sys.Env } {
+    let trimmed = text.trim()
+    if trimmed == "cd" || trimmed.starts_with("cd ") {
+        let _ = tui_change_dir(mut s, trimmed)
+        return
+    }
+    tui_enqueue_execute(mut s, trimmed, trimmed, "auto", jobs)
+}
+
+fn tui_toggle_dry(mut s: TuiState) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    s.dry_run = !s.dry_run
+    s.config.dry_run_by_default = s.dry_run
+    let _ = magic_shell.save_config(s.config)
+    let state = if s.dry_run { "on" } else { "off" }
+    tui_push_system(mut s, "Dry-run mode ${state}.")
+}
+
+fn tui_toggle_repo(mut s: TuiState) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    s.config.repo_context = !s.config.repo_context
+    let _ = magic_shell.save_config(s.config)
+    let state = if s.config.repo_context { "enabled" } else { "disabled" }
+    tui_push_system(mut s, "Project context ${state}.")
+}
+
+fn tui_run_update_check(mut s: TuiState) needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let result = magic_shell.process_update_check(true, false, true, true)
+    match result {
+        .UpToDate { current } => tui_push_system(mut s, "Already on the latest version (${current})."),
+        .Updated { info, success, output } => {
+            if success {
+                tui_push_system(mut s, "Updated to v${info.latest}. Restart mshell to use the new version.")
+            } else {
+                tui_push_system(mut s, "Update failed:\n${output}\nTry manually: ${info.update_command}")
+            }
+        },
+        .Failed => tui_push_system(mut s, "Could not check for updates."),
+        .Notified { info } => tui_push_system(mut s, magic_shell.format_update_message_for_tui(info, false)),
+        .None => tui_push_system(mut s, "Could not check for updates."),
+    }
+}
+
+fn tui_run_palette_action(mut s: TuiState, value: str) -> tui.Action needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match value {
+        "model" => {
+            tui_open_modal(mut s, .Model)
+            .Redraw
+        },
+        "provider" => {
+            tui_open_modal(mut s, .Provider)
+            .Redraw
+        },
+        "safety" => {
+            tui_open_modal(mut s, .Safety)
+            .Redraw
+        },
+        "thinking" => {
+            tui_open_modal(mut s, .Thinking)
+            .Redraw
+        },
+        "theme" => {
+            tui_open_modal(mut s, .Theme)
+            .Redraw
+        },
+        "dry" => {
+            tui_toggle_dry(mut s)
+            .Redraw
+        },
+        "repo" => {
+            tui_toggle_repo(mut s)
+            .Redraw
+        },
+        "update" => {
+            tui_run_update_check(mut s)
+            .Redraw
+        },
+        "auto-update" => {
+            s.config.auto_update = !s.config.auto_update
+            if s.config.auto_update { s.config.check_for_updates = true }
+            let _ = magic_shell.save_config(s.config)
+            let state = if s.config.auto_update { "enabled" } else { "disabled" }
+            tui_push_system(mut s, "Auto-update ${state}.")
+            .Redraw
+        },
+        "config" => {
+            tui_push_system(mut s, tui_config_summary(s.config))
+            .Redraw
+        },
+        "history" => {
+            tui_push_system(mut s, tui_history_text(s.history))
+            .Redraw
+        },
+        "clear" => {
+            s.messages.clear()
+            tui_push_system(mut s, "Chat cleared.")
+            .Redraw
+        },
+        "help" => {
+            tui_push_system(mut s, tui_help_text())
+            .Redraw
+        },
+        "exit" => .Quit,
+        _ => .None,
+    }
+}
+
+fn tui_handle_slash(mut s: TuiState, text: str) -> tui.Action needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let parts = text.trim().split(" ")
+    let cmd = std.text.lower(parts[0])
+    match cmd {
+        "/help" => {
+            tui_push_system(mut s, tui_help_text())
+            .Redraw
+        },
+        "/models" | "/model" => {
+            tui_open_modal(mut s, .Model)
+            .Redraw
+        },
+        "/providers" | "/provider" => {
+            tui_open_modal(mut s, .Provider)
+            .Redraw
+        },
+        "/themes" | "/theme" => {
+            tui_open_modal(mut s, .Theme)
+            .Redraw
+        },
+        "/safety" => {
+            tui_open_modal(mut s, .Safety)
+            .Redraw
+        },
+        "/thinking" | "/think" => {
+            tui_open_modal(mut s, .Thinking)
+            .Redraw
+        },
+        "/dry" => {
+            tui_toggle_dry(mut s)
+            .Redraw
+        },
+        "/repo" => {
+            tui_toggle_repo(mut s)
+            .Redraw
+        },
+        "/config" => {
+            tui_push_system(mut s, tui_config_summary(s.config))
+            .Redraw
+        },
+        "/history" => {
+            tui_push_system(mut s, tui_history_text(s.history))
+            .Redraw
+        },
+        "/update" => {
+            tui_run_update_check(mut s)
+            .Redraw
+        },
+        "/auto-update" => {
+            s.config.auto_update = !s.config.auto_update
+            if s.config.auto_update { s.config.check_for_updates = true }
+            let _ = magic_shell.save_config(s.config)
+            let state = if s.config.auto_update { "enabled" } else { "disabled" }
+            tui_push_system(mut s, "Auto-update ${state}.")
+            .Redraw
+        },
+        "/clear" => {
+            s.messages.clear()
+            tui_push_system(mut s, "Chat cleared.")
+            .Redraw
+        },
+        "/exit" | "/quit" => .Quit,
+        _ => {
+            tui_push_system(mut s, "Unknown command: ${parts[0]}. Type /help for commands.")
+            .Redraw
+        },
+    }
+}
+
+fn tui_submit_input(mut s: TuiState, jobs: std.sync.Sink<TuiJob>) -> tui.Action needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if s.busy.len() > 0 { return .None }
+    let text = s.input.text().trim().clone()
+    s.input.clear()
+    if text.len() == 0 { return .None }
+    if text.starts_with("/") {
+        return tui_handle_slash(mut s, text)
+    }
+    if text.starts_with("!") {
+        let command = text[1..].trim().clone()
+        if command.len() > 0 {
+            let first = std.text.lower(command.split(" ")[0])
+            let aliases = [
+                "help", "model", "models", "provider", "providers", "theme", "themes",
+                "safety", "thinking", "think", "dry", "repo", "config", "history",
+                "update", "auto-update", "clear", "exit", "quit",
+            ]
+            let is_alias = false
+            for name in aliases {
+                if first == name { is_alias = true }
+            }
+            if is_alias {
+                return tui_handle_slash(mut s, "/${command}")
+            }
+        }
+        tui_push(mut s, .User, text)
+        if command.len() > 0 {
+            tui_enqueue_execute(mut s, command, command, "manual", jobs)
+        }
+        return .Redraw
+    }
+    tui_push(mut s, .User, text)
+    if tui_is_direct_command(text) {
+        tui_run_direct(mut s, text, jobs)
+        return .Redraw
+    }
+    tui_enqueue_translate(mut s, text, jobs)
+    .Redraw
+}
+
+// ---------------------------------------------------------------------------
+// Modal actions
+// ---------------------------------------------------------------------------
+
+fn tui_apply_modal_choice(mut s: TuiState, kind: TuiModalKind, choice: TuiModalItem) -> tui.Action needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if kind == .Palette {
+        return tui_run_palette_action(mut s, choice.value)
+    }
+    if kind == .Provider {
+        let provider = magic_shell.Provider.from_slug(choice.value) ?? return .Redraw
+        let default_model = match magic_shell.provider_default_model(provider) {
+            .Some(model) => model.id,
+            .None => "",
+        }
+        let updated = magic_shell.Config { provider, default_model, ..s.config.clone() }
+        let _ = magic_shell.save_config(updated)
+        s.config = updated
+        tui_push_system(mut s, "Provider set to ${provider.display_name()}.")
+        if magic_shell.get_api_key(provider).len() == 0 {
+            tui_open_api_key_modal(mut s, provider)
+        }
+        return .Redraw
+    }
+    if kind == .Model {
+        let value = choice.value.clone()
+        if value.starts_with("c:") {
+            let id = value[2..].clone()
+            if magic_shell.get_custom_model(id) is .Some(custom) {
+                let updated = magic_shell.Config { default_model: id, provider: .Custom, ..s.config.clone() }
+                let _ = magic_shell.save_config(updated)
+                s.config = updated
+                tui_push_system(mut s, "Default model set to ${custom.name} (custom: ${custom.base_url}).")
+            }
+        } else if value.starts_with("b:") {
+            let id = value[2..].clone()
+            if magic_shell.find_any_model(id) is .Some(model) {
+                let updated = magic_shell.Config { default_model: id, provider: model.provider, ..s.config.clone() }
+                let _ = magic_shell.save_config(updated)
+                s.config = updated
+                tui_push_system(mut s, "Default model set to ${model.name}.")
+            }
+        }
+        return .Redraw
+    }
+    if kind == .Theme {
+        s.config.theme = choice.value.clone()
+        let _ = magic_shell.save_config(s.config)
+        tui_push_system(mut s, "Theme set to ${s.config.theme}.")
+        return .Redraw
+    }
+    if kind == .Safety {
+        if magic_shell.SafetyLevel.from_slug(choice.value) is .Some(level) {
+            s.config.safety_level = level
+            let _ = magic_shell.save_config(s.config)
+            tui_push_system(mut s, "Safety level set to ${level.label()}.")
+        }
+        return .Redraw
+    }
+    if kind == .Thinking {
+        if magic_shell.ThinkingLevel.from_slug(choice.value) is .Some(level) {
+            s.config.thinking_level = level
+            let _ = magic_shell.save_config(s.config)
+            tui_push_system(mut s, "Thinking level set to ${level.label()}.")
+        }
+        return .Redraw
+    }
+    .None
+}
+
+fn tui_modal_move(mut s: TuiState, delta: i64) {
+    let opt = std.mem.take(mut s.modal)
+    if opt is .Some(modal) {
+        let filtered = tui_filter_items(modal.items, s.input.text())
+        if filtered.len() > 0 {
+            if delta < 0 {
+                if modal.selected > 0 { modal.selected -= 1 }
+            } else {
+                if modal.selected + 1 < filtered.len() { modal.selected += 1 }
+            }
+        }
+        s.modal = .Some(modal)
+    }
+}
+
+fn tui_modal_submit(mut s: TuiState) -> tui.Action needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let opt = std.mem.take(mut s.modal)
+    if opt is .Some(modal) {
+        let query = s.input.text()
+        let filtered = tui_filter_items(modal.items, query)
+        if filtered.len() == 0 {
+            s.modal = .Some(modal)
+            return .None
+        }
+        let selected = if modal.selected < filtered.len() { modal.selected } else { 0 }
+        let choice = filtered[selected].clone()
+        let kind = modal.kind
+        let saved = modal.saved_input
+        if saved.len() > 0 {
+            s.input.set_text(saved)
+        } else {
+            s.input.clear()
+        }
+        return tui_apply_modal_choice(mut s, kind, choice)
+    }
+    .None
+}
+
+fn tui_modal_submit_api_key(mut s: TuiState) -> tui.Action needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let opt = std.mem.take(mut s.modal)
+    if opt is .Some(modal) {
+        let key = s.input.text().trim().clone()
+        if key.len() == 0 {
+            s.modal = .Some(modal)
+            return .Redraw
+        }
+        let provider = modal.api_provider ?? s.config.provider
+        let saved = modal.saved_input
+        if saved.len() > 0 {
+            s.input.set_text(saved)
+        } else {
+            s.input.clear()
+        }
+        let stored = magic_shell.set_api_key(provider, key)
+        let config = magic_shell.load_config()
+        let default_model = match magic_shell.provider_default_model(provider) {
+            .Some(model) => model.id,
+            .None => config.default_model.clone(),
+        }
+        config.provider = provider
+        config.default_model = default_model
+        let _ = magic_shell.save_config(config)
+        s.config = config
+        if stored {
+            tui_push_system(mut s, "API key saved for ${provider.display_name()}.")
+        } else {
+            tui_push_system(mut s, "API key saved in config for ${provider.display_name()} (system keychain was unavailable).")
+        }
+        return .Redraw
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------
+// Event loop
+// ---------------------------------------------------------------------------
+
+fn tui_on_event(mut s: TuiState, ev: terminal.Event, rx: [u8], jobs: std.sync.Sink<TuiJob>) -> tui.Action needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    // Clipboard paste.
+    if ev is .Paste { span } {
+        let off: u64 = span.off.to_u64()
+        let slen: u64 = span.len.to_u64()
+        if off <= rx.len() && slen <= rx.len() - off {
+            let text = std.text.from_utf8_lossy(rx[off..off + slen])
+            let _ = s.input.paste(text)
+        }
+        return .Redraw
+    }
+    if ev is .Key { code, mods, kind, key, .. } {
+        if kind == terminal.KEY_RELEASE { return .None }
+
+        // Global Ctrl+X leader chord.
+        if tui.matches_chord(tui.chord('x', terminal.MOD_CTRL), ev) {
+            s.leader = true
+            return .None
+        }
+        if s.leader {
+            s.leader = false
+            if tui.matches_chord(tui.chord('m', 0), ev) {
+                tui_open_modal(mut s, .Model)
+                return .Redraw
+            }
+            if tui.matches_chord(tui.chord('t', 0), ev) {
+                tui_open_modal(mut s, .Theme)
+                return .Redraw
+            }
+            if tui.matches_chord(tui.chord('q', 0), ev) { return .Quit }
+            return .None
+        }
+
+        // Global shortcuts.
+        if tui.matches_chord(tui.chord('p', terminal.MOD_CTRL), ev) {
+            if s.modal is .Some(_) { tui_close_modal(mut s) }
+            tui_open_modal(mut s, .Palette)
+            return .Redraw
+        }
+        if tui.matches_chord(tui.chord('t', terminal.MOD_CTRL), ev) {
+            tui_open_modal(mut s, .Thinking)
+            return .Redraw
+        }
+        if tui.matches_chord(tui.chord('y', terminal.MOD_CTRL), ev) {
+            tui_open_modal(mut s, .Safety)
+            return .Redraw
+        }
+        if tui.matches_chord(tui.chord('d', terminal.MOD_CTRL), ev) {
+            return .Quit
+        }
+        if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+            if s.modal is .Some(_) {
+                tui_close_modal(mut s)
+                return .Redraw
+            }
+            if s.pending is .Some(_) {
+                tui_cancel_pending(mut s)
+                return .Redraw
+            }
+            return .Quit
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+            if s.modal is .Some(_) {
+                tui_close_modal(mut s)
+                return .Redraw
+            }
+            if s.pending is .Some(_) {
+                tui_cancel_pending(mut s)
+                return .Redraw
+            }
+            if s.input.text().len() > 0 {
+                s.input.clear()
+                return .Redraw
+            }
+            return .None
+        }
+
+        // Pending dangerous-command confirmation.
+        if s.pending is .Some(pending) {
+            if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+                let opt = std.mem.take(mut s.pending)
+                if opt is .Some(p) {
+                    tui_enqueue_execute(mut s, p.command, "", "manual", jobs)
+                }
+                return .Redraw
+            }
+            if tui.matches_chord(tui.chord('e', 0), ev) || tui.matches_chord(tui.chord('E', 0), ev) {
+                let opt = std.mem.take(mut s.pending)
+                if opt is .Some(p) {
+                    s.input.set_text(p.command)
+                    tui_push_system(mut s, "Edit the command, then press Enter.")
+                }
+                return .Redraw
+            }
+            if tui.matches_chord(tui.chord('c', 0), ev) || tui.matches_chord(tui.chord('C', 0), ev) {
+                let copied = tui_copy_to_clipboard(pending.command)
+                if copied {
+                    tui_push_system(mut s, "Copied to clipboard: ${pending.command}")
+                } else {
+                    tui_push_system(mut s, "Clipboard tool unavailable. Copy this command:\n  ${pending.command}")
+                }
+                return .Redraw
+            }
+            return .None
+        }
+
+        // Active modal.
+        if s.modal is .Some(modal) {
+            let modal_kind = modal.kind
+            if tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
+                tui_modal_move(mut s, -1)
+                return .Redraw
+            }
+            if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
+                tui_modal_move(mut s, 1)
+                return .Redraw
+            }
+            if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+                if modal_kind == .ApiKey {
+                    return tui_modal_submit_api_key(mut s)
+                }
+                return tui_modal_submit(mut s)
+            }
+            let act = s.input.handle_key(tui.KeyEvent { code, mods, kind })
+            match act {
+                .Changed => {
+                    if modal_kind != .ApiKey {
+                        // Reset the highlighted row when the filter changes.
+                        let opt = std.mem.take(mut s.modal)
+                        if opt is .Some(modal) {
+                            modal.selected = 0
+                            s.modal = .Some(modal)
+                        }
+                    }
+                    return .Redraw
+                },
+                .Cancel => {
+                    tui_close_modal(mut s)
+                    return .Redraw
+                },
+                _ => return .None,
+            }
+        }
+
+        // Expand/collapse the latest result when the prompt is empty.
+        if s.input.is_empty() && (tui.matches_chord(tui.chord('o', 0), ev) || tui.matches_chord(tui.chord('O', 0), ev)) {
+            if s.last_result is .Some(index) {
+                if index < s.messages.len() {
+                    s.messages[index].expanded = !s.messages[index].expanded
+                }
+                return .Redraw
+            }
+        }
+
+        let act = s.input.handle_key(tui.KeyEvent { code, mods, kind })
+        match act {
+            .Submit => return tui_submit_input(mut s, jobs),
+            .Changed => return .Redraw,
+            .Cancel => return .None,
+            .None => return .None,
+        }
+    }
+    .None
+}
+
+fn tui_handle_msg(mut s: TuiState, msg: TuiMsg, jobs: std.sync.Sink<TuiJob>) -> tui.Action needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match msg {
+        .Noop => .None,
+        .Translated { ok, text, query } => {
+            s.busy = ""
+            if !ok {
+                tui_push_system(mut s, "Error: ${text}")
+                return .Redraw
+            }
+            let command = text.clone()
+            let safety = magic_shell.analyze_command(command, s.config)
+            s.messages.push(TuiMessage {
+                kind: .Assistant,
+                text: "",
+                command: command.clone(),
+                safety: .Some(safety.clone()),
+                expanded: false,
+                exit_code: .None,
+                execution_kind: "",
+            })
+            if s.dry_run {
+                tui_dry_run_message(mut s, command)
+            } else if safety.is_dangerous && safety.severity != .Low {
+                let reason = safety.reason ?? magic_shell.severity_message(safety.severity)
+                s.pending = .Some(TuiPending { command, severity: safety.severity, reason })
+            } else {
+                tui_enqueue_execute(mut s, command, query, "auto", jobs)
+            }
+            .Redraw
+        },
+        .Executed { ok, text, exit_code, input, command, execution_kind } => {
+            s.busy = ""
+            if !ok {
+                tui_push_system(mut s, "Error: ${text}")
+                return .Redraw
+            }
+            s.messages.push(TuiMessage {
+                kind: .Result,
+                text: text.clone(),
+                command: "",
+                safety: .None,
+                expanded: false,
+                exit_code: .Some(exit_code),
+                execution_kind: execution_kind.clone(),
+            })
+            s.last_result = if s.messages.len() > 0 { .Some(s.messages.len() - 1) } else { .None }
+            let wall = std.sys.Clock.wall()
+            let timestamp = (wall.ns / 1_000_000).to_u64()
+            let entry = magic_shell.HistoryEntry {
+                input: input.clone(),
+                command: command.clone(),
+                output: tui_truncate(text, 500),
+                timestamp,
+            }
+            s.history.push(entry.clone())
+            let _ = magic_shell.add_to_history(entry)
+            .Redraw
+        },
+    }
+}
+
+fn tui_worker(jobs: std.sync.Channel<TuiJob>, out: std.sync.Sink<TuiMsg>, waker: terminal.Waker) needs { http.Client, std.sys.Process, terminal.TermWakeSys } {
+    loop {
+        let next = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        match next {
+            .Translate { query, api_key, model, custom, custom_api_key, system_prompt, cf_account, cf_gateway, config } => {
+                let result: Result<str, magic_shell.Failure> = try magic_shell.translate_prepared(
+                    api_key, model, custom, custom_api_key, system_prompt, query.clone(), cf_account, cf_gateway, config,
+                )
+                let msg = match result {
+                    .Ok(command) => TuiMsg.Translated { ok: true, text: command, query },
+                    .Err(err) => TuiMsg.Translated { ok: false, text: err.message, query },
+                }
+                let _ = out.try_send(msg)
+                let _ = waker.wake()
+            },
+            .Execute { command, input, shell_cmd, execution_kind } => {
+                let outcome: Result<std.sys.Output, std.sys.IoError> = try std.sys.Process.run_status(shell_cmd)
+                let msg = match outcome {
+                    .Ok(output) => {
+                        let text = if output.stdout.len() > 0 { output.stdout } else { output.stderr }
+                        let code: i32 = match output.status {
+                            .Code { code } => code.to_i32(),
+                            _ => -1,
+                        }
+                        TuiMsg.Executed { ok: true, text, exit_code: code, input, command, execution_kind }
+                    },
+                    .Err(_) => TuiMsg.Executed {
+                        ok: false,
+                        text: "Could not start the command.".clone(),
+                        exit_code: -1,
+                        input,
+                        command,
+                        execution_kind,
+                    },
+                }
+                let _ = out.try_send(msg)
+                let _ = waker.wake()
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.sys.FsSys,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        std.tasks.PoolTasks,
+        http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+    } {
+        let config = tui.RunConfig { title: "magic-shell", tick_ms: 80 }
+        let rt = tui.Runtime.new<TuiMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let waker = wake.waker()
+        let inbox = std.sync.Channel.new<TuiMsg>(16)
+        let inbox_sink = inbox.sink()
+        let job_ch = std.sync.Channel.new<TuiJob>(4)
+        let job_sink = job_ch.sink()
+        let state = tui_new_state()
+        let status = 0
+        scope {
+            let worker = fork { tui_worker(job_ch, inbox_sink, waker) }
+            status = tui.run(
+                mut rt, mut state, config, wake, inbox,
+                { mut s, mut v => tui_draw(mut s, mut v) },
+                { mut s, move msg => tui_handle_msg(mut s, msg, job_sink) },
+                { mut s, ev, rx => tui_on_event(mut s, ev, rx, job_sink) },
+            )
+            std.sync.Channel.close(job_ch)
+            std.tasks.Task.cancel(move worker)
+        }
+        std.sync.Sink.release(job_sink)
+        std.sync.Sink.release(inbox_sink)
+        std.sync.Channel.release(inbox)
+        std.sync.Channel.release(job_ch)
+        if status == 0 { 0 } else { 1 }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Headless tests
+// ---------------------------------------------------------------------------
+
+fn tui_test_state() -> TuiState needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.FsSys } {
+    tui_new_state()
+}
+
+fn tui_test_key(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+test "TUI draws welcome, status and input" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.Stdio.Capture, std.sys.FsSys, http.Client.Stub(.empty()) } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.set("SHELL", "/bin/zsh")
+        let state = tui_test_state()
+        let app = tui.TestApp.new<TuiMsg>(90, 30)
+        app.draw { mut v => tui_draw(mut state, mut v) }
+        assert app.contains("magic-shell")
+        assert app.contains("Ready. Using OpenCode Zen")
+        assert app.contains("Describe what you want to do")
+        assert app.contains("[moderate]")
+        assert app.contains("[Think:low]")
+    }
+}
+
+test "TUI slash help and palette open from keys" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.Stdio.Capture, std.sys.FsSys, http.Client.Stub(.empty()) } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.set("SHELL", "/bin/zsh")
+        let jobs_ch = std.sync.Channel.new<TuiJob>(4)
+        let jobs = jobs_ch.sink()
+        let state = tui_test_state()
+        // Type /help and press Enter.
+        for i in 0..5 {
+            let b = std.text.byte("/help", i)
+            let _ = tui_on_event(mut state, tui_test_key(b.to_u32(), 0), [], jobs)
+        }
+        let action = tui_on_event(mut state, tui_test_key(terminal.KEY_ENTER, 0), [], jobs)
+        assert action == .Redraw
+        let app = tui.TestApp.new<TuiMsg>(100, 34)
+        app.draw { mut v => tui_draw(mut state, mut v) }
+        assert app.contains("Commands:")
+
+        // Ctrl+P opens the command palette.
+        let action2 = tui_on_event(mut state, tui_test_key('p', terminal.MOD_CTRL), [], jobs)
+        assert action2 == .Redraw
+        assert state.modal is .Some(_)
+        app.draw { mut v => tui_draw(mut state, mut v) }
+        assert app.contains("Command Palette")
+        assert app.contains("Change Model")
+
+        // Escape closes it and restores the empty prompt.
+        let _ = tui_on_event(mut state, tui_test_key(terminal.KEY_ESCAPE, 0), [], jobs)
+        assert state.modal is .None
+        std.sync.Sink.release(jobs)
+        std.sync.Channel.release(jobs_ch)
+    }
+}
+
+test "TUI safety confirmation executes on Enter and cancels on Escape" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.Stdio.Capture, std.sys.FsSys, http.Client.Stub(.empty()) } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.set("SHELL", "/bin/zsh")
+        let jobs_ch = std.sync.Channel.new<TuiJob>(4)
+        let jobs = jobs_ch.sink()
+        let state = tui_test_state()
+        state.pending = .Some(TuiPending { command: "echo hi", severity: .High, reason: "test" })
+        let app = tui.TestApp.new<TuiMsg>(90, 30)
+        app.draw { mut v => tui_draw(mut state, mut v) }
+        assert app.contains("Run this command?")
+        assert app.contains("echo hi")
+
+        let _ = tui_on_event(mut state, tui_test_key(terminal.KEY_ESCAPE, 0), [], jobs)
+        assert state.pending is .None
+        assert state.messages.len() == 2
+
+        state.pending = .Some(TuiPending { command: "echo hi", severity: .High, reason: "test" })
+        let _ = tui_on_event(mut state, tui_test_key('e', 0), [], jobs)
+        assert state.pending is .None
+        assert state.input.text() == "echo hi"
+
+        // Enter queues the confirmed command for the worker instead of blocking.
+        state.pending = .Some(TuiPending { command: "echo hi", severity: .High, reason: "test" })
+        let _ = tui_on_event(mut state, tui_test_key(terminal.KEY_ENTER, 0), [], jobs)
+        assert state.pending is .None
+        assert state.busy.len() > 0
+        assert std.sync.Channel.len(jobs_ch) == 1
+        std.sync.Sink.release(jobs)
+        std.sync.Channel.release(jobs_ch)
+    }
+}
+
+test "TUI theme picker persists a selection" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.Stdio.Capture, std.sys.FsSys, http.Client.Stub(.empty()) } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.set("SHELL", "/bin/zsh")
+        let jobs_ch = std.sync.Channel.new<TuiJob>(4)
+        let jobs = jobs_ch.sink()
+        let state = tui_test_state()
+        tui_open_modal(mut state, .Theme)
+        let _ = tui_on_event(mut state, tui_test_key(terminal.KEY_DOWN, 0), [], jobs)
+        let _ = tui_on_event(mut state, tui_test_key(terminal.KEY_ENTER, 0), [], jobs)
+        assert state.config.theme == "tokyonight"
+        assert state.modal is .None
+        std.sync.Sink.release(jobs)
+        std.sync.Channel.release(jobs_ch)
+    }
+}
+
+test "TUI async messages drive safety, execution and history" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.Stdio.Capture, std.sys.FsSys, http.Client.Stub(.empty()) } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.set("SHELL", "/bin/zsh")
+        let jobs_ch = std.sync.Channel.new<TuiJob>(4)
+        let jobs = jobs_ch.sink()
+        let state = tui_test_state()
+        // A safe translation queues an Execute job.
+        let action = tui_handle_msg(mut state, TuiMsg.Translated { ok: true, text: "echo hi", query: "say hi" }, jobs)
+        assert action == .Redraw
+        assert state.busy.len() > 0
+        assert std.sync.Channel.len(jobs_ch) == 1
+        let queued = jobs_ch.try_recv()
+        match queued {
+            .Ok(.Execute { command, .. }) => assert command == "echo hi",
+            _ => assert false,
+        }
+        // Submitting while busy leaves the prompt untouched.
+        state.input.set_text("later")
+        let ignored = tui_on_event(mut state, tui_test_key(terminal.KEY_ENTER, 0), [], jobs)
+        assert ignored == .None && state.input.text() == "later"
+        state.input.clear()
+
+        // A dangerous translation opens the confirmation panel and queues nothing.
+        let action2 = tui_handle_msg(mut state, TuiMsg.Translated { ok: true, text: "rm -rf /", query: "danger" }, jobs)
+        assert action2 == .Redraw
+        assert state.pending is .Some(_)
+        assert std.sync.Channel.len(jobs_ch) == 0
+        let _ = tui_on_event(mut state, tui_test_key(terminal.KEY_ESCAPE, 0), [], jobs)
+
+        // Execution completion adds the result and history entry.
+        let before = state.messages.len()
+        let action3 = tui_handle_msg(mut state, TuiMsg.Executed { ok: true, text: "hi\n", exit_code: 0, input: "say hi", command: "echo hi", execution_kind: "auto" }, jobs)
+        assert action3 == .Redraw
+        assert state.busy.len() == 0
+        assert state.messages.len() == before + 1
+        assert state.history.len() == 1
+        assert state.last_result is .Some(_)
+        std.sync.Sink.release(jobs)
+        std.sync.Channel.release(jobs_ch)
+    }
+}

@@ -1,0 +1,823 @@
+/// One-shot CLI entry point, ported from src/index.ts.
+namespace magic_shell
+
+pub fn cli_out(s: str) needs { std.sys.Stdio } {
+    let _ = try { std.sys.Stdio.write_out(s)? } catch { std.sys.IoError { .. } => () }
+}
+
+pub fn cli_err(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+pub fn cli_prompt(prompt: str) needs { std.sys.Stdio } {
+    cli_out(prompt)
+}
+
+pub fn cli_read_line() -> Option<str> needs { std.sys.Stdio } {
+    let acc = std.bytes.Bytes.with_capacity(64)
+    let saw_any = false
+    while true {
+        let one = std.bytes.Bytes.with_capacity(1)
+        let n = std.sys.Stdio.read_in_max(mut one, 1) ?? 0
+        if n == 0 {
+            if saw_any { break } else { return .None }
+        }
+        let data = one.view_of()
+        if data.len() == 0 { continue }
+        saw_any = true
+        let b = data[0]
+        if b == '\n' { break }
+        if b != '\r' { acc.push_byte(b) }
+    }
+    .Some(std.text.from_utf8_lossy(acc.view_of()))
+}
+
+pub fn cli_ask(prompt: str) -> str needs { std.sys.Stdio } {
+    cli_prompt(prompt)
+    cli_read_line() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// Help and listings
+// ---------------------------------------------------------------------------
+
+pub fn cli_print_help(config: Config) needs { std.sys.Stdio } {
+    let c = ansi_colors(active_theme_name(config))
+    cli_out("\n${c.bold}${c.primary}magic-shell${c.reset} - Natural language to terminal commands\n")
+    cli_out("\n${c.bold}USAGE${c.reset}\n")
+    cli_out("  msh <query>              Translate query to command and print it\n")
+    cli_out("  msh -x <query>           Translate and execute the command\n")
+    cli_out("  msh -n <query>           Dry run - show command with safety analysis\n")
+    cli_out("  msh --setup              Configure API keys and provider\n")
+    cli_out("  msh --models             List available models\n")
+    cli_out("  msh --model <id>         Set default model (including custom)\n")
+    cli_out("  msh --add-model          Add custom model (LM Studio, Ollama, etc.)\n")
+    cli_out("  msh --list-custom        List custom models\n")
+    cli_out("  msh --remove-model <id>  Remove custom model\n")
+    cli_out("  msh --provider <name>    Set provider\n")
+    cli_out("  msh --thinking <level>   Set thinking level (off, low, medium, high)\n")
+    cli_out("  msh --themes             List available themes\n")
+    cli_out("  msh --theme <name>       Set color theme\n")
+    cli_out("  msh --repo-context       Enable project context detection\n")
+    cli_out("  msh --no-repo-context    Disable project context detection\n")
+    cli_out("  msh --safety <level>     Set safety level (strict, moderate, relaxed)\n")
+    cli_out("  msh --version            Show version\n")
+    cli_out("  msh --check-update       Check for updates\n")
+    cli_out("  msh --auto-update        Enable automatic updates\n")
+    cli_out("  msh --no-auto-update     Disable automatic updates\n")
+    cli_out("  msh --no-update-check    Disable update checking\n")
+    cli_out("  msh --enable-update-check Enable update checking\n")
+    cli_out("  msh --help               Show this help\n")
+    cli_out("\n${c.bold}TUI MODE${c.reset}\n")
+    cli_out("  mshell                   Launch interactive TUI with themes, history, shortcuts\n")
+    cli_out("\n${c.bold}EXAMPLES${c.reset}\n")
+    cli_out("  ${c.dim}# Just get the command${c.reset}\n  msh \"list all javascript files\"\n\n")
+    cli_out("  ${c.dim}# Execute directly${c.reset}\n  msh -x \"show disk usage\"\n\n")
+    cli_out("  ${c.dim}# Check what would run${c.reset}\n  msh -n \"delete all log files\"\n\n")
+    cli_out("  ${c.dim}# Use project context (knows your npm scripts, etc)${c.reset}\n  msh -r \"run the dev server\"\n\n")
+    cli_out("  ${c.dim}# Pipe to clipboard (macOS)${c.reset}\n  msh \"find large files\" | pbcopy\n")
+    cli_out("\n${c.bold}THEMES${c.reset}\n  opencode, tokyonight, catppuccin, gruvbox, nord, dracula, one-dark, matrix\n")
+    cli_out("\n${c.bold}ENVIRONMENT${c.reset}\n")
+    cli_out("  OPENCODE_ZEN_API_KEY     API key for OpenCode Zen\n")
+    cli_out("  OPENROUTER_API_KEY       API key for OpenRouter\n")
+    cli_out("  AI_GATEWAY_API_KEY       API key for Vercel AI Gateway\n")
+    cli_out("  CLOUDFLARE_API_TOKEN     API token for Cloudflare Workers AI\n")
+    cli_out("  CLOUDFLARE_ACCOUNT_ID    Account ID for Cloudflare providers\n")
+    cli_out("  CLOUDFLARE_AI_GATEWAY_API_KEY API key/token for Cloudflare AI Gateway\n")
+    cli_out("\n${c.bold}CONFIG${c.reset}\n  ~/.magic-shell/config.json\n")
+}
+
+pub fn cli_print_banner(config: Config) needs { std.sys.Stdio } {
+    let c = ansi_colors(active_theme_name(config))
+    cli_out("\n${c.bold}${c.primary}magic-shell${c.reset} - Natural language to terminal commands\n\n")
+    cli_out("${c.bold}Quick CLI:${c.reset}\n")
+    cli_out("  msh \"your query\"     Translate and print command\n")
+    cli_out("  msh -x \"query\"       Translate and execute\n")
+    cli_out("  msh -n \"query\"       Dry run with safety analysis\n")
+    cli_out("  msh --setup          Configure API key\n")
+    cli_out("  msh --help           Full help\n\n")
+    cli_out("${c.bold}Interactive TUI:${c.reset}\n")
+    cli_out("  ${c.primary}mshell${c.reset}               Launch TUI with themes, history, shortcuts\n\n")
+}
+
+priv fn cost_label(cost: CostTier, c: AnsiColors) -> str {
+    match cost {
+        .Free => "${c.success}[free]${c.reset}",
+        .LowerCost => "${c.dim}[lower-cost]${c.reset}",
+        .Premium => "${c.dim}[premium]${c.reset}",
+    }
+}
+
+pub fn cli_print_models(config: Config) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let c = ansi_colors(active_theme_name(config))
+    let sections: [str; 5] = [
+        "OpenCode Zen Models",
+        "OpenRouter Models",
+        "Vercel AI Gateway Models",
+        "Cloudflare AI Gateway Models",
+        "Cloudflare Workers AI Models",
+    ]
+    let providers: [Provider; 5] = [
+        .OpencodeZen,
+        .Openrouter,
+        .VercelAiGateway,
+        .CloudflareAiGateway,
+        .WorkersAi,
+    ]
+    for i in 0..sections.len() {
+        cli_out("\n${c.bold}${sections[i]}${c.reset}\n\n")
+        let sorted = sort_models_by_cost(provider_models(providers[i]))
+        for model in sorted {
+            if model.disabled { continue }
+            let marker = if config.provider == providers[i] && config.default_model == model.id {
+                "${c.success}→ "
+            } else {
+                "  "
+            }
+            cli_out("${marker}${model.id} ${cost_label(model.cost, c)}\n")
+            cli_out("    ${c.dim}${model.description}${c.reset}\n")
+        }
+    }
+    let custom = get_custom_models()
+    if custom.len() > 0 {
+        cli_out("\n${c.bold}Custom Models${c.reset} ${c.info}(custom)${c.reset}\n\n")
+        custom.sort_by { a, b => a.name.cmp(b.name) }
+        for model in custom {
+            let marker = if config.default_model == model.id {
+                "${c.success}→ "
+            } else {
+                "  "
+            }
+            cli_out("${marker}${model.id} ${c.info}[custom]${c.reset}\n")
+            cli_out("    ${c.dim}${model.name} - ${model.base_url}${c.reset}\n")
+        }
+    }
+    cli_out("\n")
+}
+
+pub fn cli_print_themes(config: Config) needs { std.sys.Stdio } {
+    let c = ansi_colors(active_theme_name(config))
+    let current = active_theme_name(config)
+    cli_out("\n${c.bold}Available Themes${c.reset}\n\n")
+    for name in theme_names() {
+        let marker = if name == current { "${c.success}→ ${c.reset}" } else { "  " }
+        cli_out("${marker}${name}\n")
+    }
+    cli_out("\n")
+}
+
+pub fn cli_print_custom_models(config: Config) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let c = ansi_colors(active_theme_name(config))
+    let models = get_custom_models()
+    if models.len() == 0 {
+        cli_out("${c.dim}No custom models configured.${c.reset}\n")
+        cli_out("Add one with: ${c.primary}msh --add-model${c.reset}\n")
+        return
+    }
+    cli_out("\n${c.bold}Custom Models${c.reset}\n\n")
+    for model in models {
+        cli_out("${c.info}${model.id}${c.reset} - ${model.name}\n")
+        cli_out("  ${c.dim}Model: ${model.model_id}${c.reset}\n")
+        cli_out("  ${c.dim}URL: ${model.base_url}${c.reset}\n")
+        cli_out("  ${c.dim}Category: ${model.category.label()}${c.reset}\n\n")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// API key validation and setup
+// ---------------------------------------------------------------------------
+
+pub fn validate_api_key(key: str, provider: Provider) -> Option<str> {
+    let trimmed = key.trim()
+    if trimmed.len() == 0 { return .Some("API key cannot be empty") }
+    if trimmed.len() < 20 { return .Some("API key seems too short (expected at least 20 characters)") }
+    if (provider == .OpencodeZen || provider == .Openrouter) && !trimmed.starts_with("sk-") {
+        return .Some("${provider.display_name()} API keys typically start with 'sk-'")
+    }
+    if trimmed.contains(" ") { return .Some("API key contains spaces - check for copy-paste errors") }
+    if trimmed.contains("\n") || trimmed.contains("\r") { return .Some("API key contains newlines - check for copy-paste errors") }
+    .None
+}
+
+pub fn cli_setup() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let c = ansi_colors(active_theme_name(load_config()))
+    cli_out("\n${c.bold}Magic Shell Setup${c.reset}\n\n")
+    cli_out("Select provider:\n")
+    cli_out("  1. OpenCode Zen (recommended, has free models)\n")
+    cli_out("  2. OpenRouter\n")
+    cli_out("  3. Vercel AI Gateway\n")
+    cli_out("  4. Cloudflare AI Gateway\n")
+    cli_out("  5. Cloudflare Workers AI\n")
+    let choice = cli_ask("\nChoice [1]: ").trim()
+    let provider: Provider = match choice {
+        "2" => .Openrouter,
+        "3" => .VercelAiGateway,
+        "4" => .CloudflareAiGateway,
+        "5" => .WorkersAi,
+        _ => .OpencodeZen,
+    }
+
+    let existing = get_api_key(provider)
+    let have_key = existing.len() > 0
+    if existing.len() > 0 {
+        let keep = cli_ask("\nAPI key already configured. Keep it? [Y/n]: ")
+        if std.text.lower(keep.trim()) != "n" {
+            cli_out("${c.success}✓ Using existing API key${c.reset}\n")
+        } else {
+            have_key = false
+        }
+    }
+
+    if !have_key {
+        let url = provider.api_key_url()
+        if url.len() > 0 {
+            cli_out("\nGet your API key from: ${c.info}${url}${c.reset}\n")
+        }
+        let saved = false
+        while !saved {
+            let entered = cli_ask("Enter API key: ")
+            let new_key = entered.trim()
+            if new_key.len() == 0 {
+                if existing.len() > 0 {
+                    cli_out("${c.warning}Keeping existing API key${c.reset}\n")
+                    break
+                }
+                cli_out("${c.error}No API key provided. Exiting.${c.reset}\n")
+                return 1
+            }
+            if validate_api_key(new_key, provider) is .Some(warning) {
+                cli_out("${c.warning}Warning: ${warning}${c.reset}\n")
+                let proceed = cli_ask("Continue anyway? [y/N]: ")
+                if std.text.lower(proceed.trim()) != "y" { continue }
+            }
+            let ok = set_api_key(provider, new_key)
+            if ok {
+                cli_out("${c.success}✓ API key saved${c.reset}\n")
+                saved = true
+            } else {
+                cli_out("${c.warning}Could not save the API key.${c.reset}\n")
+                return 1
+            }
+        }
+    }
+
+    let config = load_config()
+    if provider == .CloudflareAiGateway || provider == .WorkersAi {
+        let env_account = std.sys.Env.var("CLOUDFLARE_ACCOUNT_ID") ?? ""
+        if config.cloudflare_account_id.len() == 0 && env_account.len() == 0 {
+            let account = cli_ask("\nCloudflare account ID: ")
+            config.cloudflare_account_id = account.trim().clone()
+        }
+    }
+    if provider == .CloudflareAiGateway {
+        let current_gateway = if config.cloudflare_ai_gateway_id.len() > 0 { config.cloudflare_ai_gateway_id.clone() } else { "default" }
+        let gateway = cli_ask("Cloudflare AI Gateway ID [${current_gateway}]: ")
+        let trimmed_gateway = gateway.trim()
+        if trimmed_gateway.len() > 0 {
+            config.cloudflare_ai_gateway_id = trimmed_gateway.clone()
+        }
+    }
+
+    let models = provider_models(provider)
+    let available: Vec<Model> = []
+    for m in models {
+        if !m.disabled { available.push(m.clone()) }
+    }
+    let free: Vec<Model> = []
+    for m in available.view_of() {
+        if m.cost == .Free { free.push(m.clone()) }
+    }
+    let pool = if free.len() > 0 { free } else { available }
+    let display = if pool.len() > 5 { pool.slice(0, 5) } else { pool }
+    cli_out("\nRecommended models:\n")
+    for i in 0..display.len() {
+        let free_label = if display[i].cost == .Free { "${c.success} (free)${c.reset}" } else { "" }
+        cli_out("  ${i + 1}. ${display[i].name}${free_label} - ${display[i].description}\n")
+    }
+    let model_choice = cli_ask("\nChoice [1]: ")
+    let model_index: u64 = 1
+    let n = std.num.parse_u64(model_choice.trim()) ?? 0
+    if n >= 1 && n <= display.len() { model_index = n }
+    if display.len() > 0 {
+        let selected = display[model_index - 1]
+        config.provider = provider
+        config.default_model = selected.id.clone()
+        let _ = save_config(config)
+        cli_out("\n${c.success}✓ Setup complete!${c.reset}\n")
+        cli_out("  Provider: ${provider.display_name()}\n")
+        cli_out("  Model: ${selected.name}\n")
+        cli_out("\nTry: ${c.info}msh \"list all files\"${c.reset}\n\n")
+        0
+    } else {
+        cli_out("${c.error}No models available for this provider.${c.reset}\n")
+        1
+    }
+}
+
+pub fn cli_add_custom_model() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let config = load_config()
+    let c = ansi_colors(active_theme_name(config))
+    cli_out("\n${c.bold}Add Custom Model${c.reset}\n")
+    cli_out("For LM Studio, Ollama, or any OpenAI-compatible endpoint\n\n")
+
+    let id = cli_ask("Model ID (for referencing, e.g., my-local-llama): ").trim().clone()
+    if id.len() == 0 {
+        cli_out("${c.error}Model ID is required${c.reset}\n")
+        return 1
+    }
+    if get_custom_model(id) is .Some(_) {
+        let replace = cli_ask("Model \"${id}\" already exists. Replace? [y/N]: ")
+        if std.text.lower(replace.trim()) != "y" {
+            cli_out("${c.dim}Cancelled${c.reset}\n")
+            return 0
+        }
+    }
+
+    let name = cli_ask("Display name (e.g., 'Local Llama 3.2'): ").trim().clone()
+    if name.len() == 0 {
+        cli_out("${c.error}Display name is required${c.reset}\n")
+        return 1
+    }
+    let description = cli_ask("Description (optional, for model list): ").trim().clone()
+    let model_id = cli_ask("API model ID (sent to server, e.g., llama-3.2-3b): ").trim().clone()
+    if model_id.len() == 0 {
+        cli_out("${c.error}API model ID is required${c.reset}\n")
+        return 1
+    }
+    let default_url = "http://127.0.0.1:1234/v1"
+    let base_input = cli_ask("Base URL [${default_url}]: ")
+    let base_url = if base_input.trim().len() > 0 { base_input.trim().clone() } else { default_url.clone() }
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) || base_url.len() <= 8 {
+        cli_out("${c.error}Custom model baseUrl must be a valid URL${c.reset}\n")
+        return 1
+    }
+    let api_key = cli_ask("API key (optional, press Enter to skip): ").trim().clone()
+    let ctx_input = cli_ask("Context length [8192]: ").trim().clone()
+    let context_length = std.num.parse_u64(ctx_input) ?? 8192
+    cli_out("\nCategory:\n")
+    cli_out("  1. fast\n")
+    cli_out("  2. smart\n")
+    cli_out("  3. reasoning\n")
+    let category_choice = cli_ask("Choice [2]: ").trim().clone()
+    let category: Category = match category_choice {
+        "1" => .Fast,
+        "3" => .Reasoning,
+        _ => .Smart,
+    }
+
+    if api_key.len() > 0 {
+        if !keychain_set(custom_model_keychain_key(id), api_key) {
+            cli_out("${c.error}Could not store the custom model API key in the system keychain.${c.reset}\n")
+            return 1
+        }
+    }
+    let model = CustomModel {
+        id: id.clone(),
+        name,
+        description,
+        model_id,
+        base_url,
+        api_key: "",
+        context_length,
+        category,
+    }
+    if upsert_custom_model(model) {
+        cli_out("\n${c.success}✓ Added custom model \"${id}\"${c.reset}\n")
+        cli_out("${c.dim}Test with: msh --model ${id} \"hello world\"${c.reset}\n\n")
+        0
+    } else {
+        cli_out("${c.error}Could not save the custom model.${c.reset}\n")
+        1
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Model selection and query handling
+// ---------------------------------------------------------------------------
+
+priv fn select_model_command(arg: Option<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let c = ansi_colors(active_theme_name(load_config()))
+    let model_arg = arg ?? { cli_err("${c.error}Model ID is required for --model${c.reset}"); return 1 }
+    let model_id = model_arg
+
+    if get_custom_model(model_id) is .Some(custom) {
+        let config = load_config()
+        let updated = Config { default_model: model_id.clone(), provider: .Custom, ..config }
+        let _ = save_config(updated)
+        cli_out("${c.success}✓ Default model set to ${custom.name}${c.reset}\n")
+        cli_out("${c.dim}(Custom model: ${custom.base_url})${c.reset}\n")
+        return 0
+    }
+
+    let config = load_config()
+    let found: Option<Model> = .None
+    if find_model_in(config.provider, model_id) is .Some(m) {
+        found = .Some(m)
+    } else if find_any_model(model_id) is .Some(m) {
+        found = .Some(m)
+    }
+    if found is .None {
+        cli_err("${c.error}Unknown model: ${model_id}${c.reset}")
+        cli_err("Run ${c.info}msh --models${c.reset} to see available models.")
+        return 1
+    }
+    if found is .Some(model) {
+        if model.disabled {
+            let reason = model.disabled_reason ?? "temporarily unavailable"
+            cli_err("${c.error}Model ${model.name} is temporarily disabled: ${reason}${c.reset}")
+            cli_err("Run ${c.info}msh --models${c.reset} to see available models.")
+            return 1
+        }
+        let updated = Config { default_model: model_id.clone(), provider: model.provider, ..config }
+        let _ = save_config(updated)
+        cli_out("${c.success}✓ Default model set to ${model.name}${c.reset}\n")
+    }
+    0
+}
+
+priv fn provider_command(arg: Option<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let c = ansi_colors(active_theme_name(load_config()))
+    let provider_arg = arg ?? { cli_err("${c.error}Provider name is required for --provider${c.reset}"); return 1 }
+    let provider = Provider.from_slug(provider_arg)
+    if provider is .None || provider == .Some(.Custom) {
+        cli_err("${c.error}Unknown provider: ${provider_arg}${c.reset}")
+        cli_err("Valid providers: opencode-zen, openrouter, vercel-ai-gateway, cloudflare-ai-gateway, workers-ai")
+        return 1
+    }
+    if provider is .Some(p) {
+        let config = load_config()
+        let default_model = match provider_default_model(p) {
+            .Some(m) => m.id,
+            .None => "",
+        }
+        let updated = Config { provider: p, default_model, ..config }
+        let _ = save_config(updated)
+        cli_out("${c.success}✓ Provider set to ${p.slug()}${c.reset}\n")
+    }
+    0
+}
+
+priv fn severity_ansi(severity: SafetySeverity, c: AnsiColors) -> str {
+    match severity {
+        .Critical => c.error.clone(),
+        .High => c.error.clone(),
+        .Medium => c.warning.clone(),
+        .Low => c.text_muted.clone(),
+    }
+}
+
+priv fn run_translate(query: str, execute: bool, dry_run: bool, repo_override: Option<bool>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.FsSys, std.sys.Stdio } {
+    let config = load_config()
+    let c = ansi_colors(active_theme_name(config))
+    let api_key = get_api_key(config.provider)
+    let custom = get_custom_model(config.default_model)
+    let builtin: Option<Model> = .None
+    if custom is .None {
+        builtin = configured_model(config.provider, config.default_model)
+    }
+    if custom is .None && builtin is .None {
+        cli_err("${c.error}Error: No supported default model configured.${c.reset}")
+        cli_err("Run: ${c.info}msh --setup${c.reset}")
+        return 1
+    }
+    if custom is .None && api_key.len() == 0 {
+        cli_err("${c.error}Error: No API key configured.${c.reset}")
+        cli_err("Run: ${c.info}msh --setup${c.reset}")
+        return 1
+    }
+
+    let history = load_history()
+    let cwd = current_dir() ?? "/"
+    let use_repo_context = match repo_override {
+        .Some(v) => v,
+        .None => config.repo_context,
+    }
+    let model = builtin ?? Model {
+        id: "",
+        name: "",
+        description: "",
+        category: .Fast,
+        provider: .Custom,
+        context_length: 0,
+        cost: .Free,
+    }
+    let display_name = if custom is .Some(entry) { entry.name.clone() } else { model.name.clone() }
+
+    let result: Result<str, Failure> = try translate_to_command(api_key, model, custom, query, cwd, history, use_repo_context, config)
+    let command = match result {
+        .Ok(value) => value,
+        .Err(err) => {
+            cli_err("${c.error}Error: ${err.message}${c.reset}")
+            return 1
+        },
+    }
+
+    if dry_run {
+        let safety = analyze_command(command, config)
+        cli_out("${c.dim}Query:${c.reset} ${query}\n")
+        cli_out("${c.dim}Model:${c.reset} ${display_name}\n")
+        cli_out("${c.dim}Thinking:${c.reset} ${config.thinking_level.label()}\n")
+        if use_repo_context {
+            cli_out("${c.dim}Project context:${c.reset} enabled\n")
+        }
+        cli_out("\n${c.bold}Command:${c.reset} ${command}\n")
+        if safety.is_dangerous {
+            let color = severity_ansi(safety.severity, c)
+            let reason = safety.reason ?? ""
+            cli_out("\n${color}[${std.text.upper(safety.severity.label())}]${c.reset} ${reason}\n")
+        } else {
+            cli_out("${c.success}✓ Command appears safe${c.reset}\n")
+        }
+        return 0
+    }
+
+    if execute {
+        let safety = analyze_command(command, config)
+        if safety.is_dangerous && safety.severity != .Low {
+            cli_err("${c.dim}Command:${c.reset} ${command}")
+            let color = severity_ansi(safety.severity, c)
+            let reason = safety.reason ?? ""
+            cli_err("${color}[${std.text.upper(safety.severity.label())}]${c.reset} ${reason}")
+            cli_err("${c.warning}Use -n to preview, or run the command manually.${c.reset}")
+            return 1
+        }
+        cli_err("${c.dim}Command:${c.reset} ${command}")
+        let shell_cmd = std.sys.shell_command(command)
+        let out = std.sys.Process.run_status(shell_cmd) ?? {
+            cli_err("${c.error}Error: could not start the command${c.reset}")
+            return 1
+        }
+        if out.stdout.len() > 0 {
+            let _ = try { std.sys.Stdio.write_out(out.stdout)? } catch { std.sys.IoError { .. } => () }
+        }
+        if out.stderr.len() > 0 {
+            let _ = try { std.sys.Stdio.write_err_bytes(out.stderr)? } catch { std.sys.IoError { .. } => () }
+        }
+        return match out.status {
+            .Code { code } => code,
+            _ => 1,
+        }
+    }
+
+    cli_out("${command}\n")
+    0
+}
+
+pub fn cli_update_check() -> u8 needs { http.Client, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let config = load_config()
+    let c = ansi_colors(active_theme_name(config))
+    let result = process_update_check(true, config.auto_update, true, false)
+    match result {
+        .Failed => {
+            cli_out("${c.warning}Could not check for updates.${c.reset}\n")
+            0
+        },
+        .UpToDate { current } => {
+            cli_out("${c.success}✓ You're running the latest version (${current})${c.reset}\n")
+            0
+        },
+        .Updated { info, success, output } => {
+            if success {
+                cli_out("${c.success}✓ Updated to v${info.latest}${c.reset}\n")
+                0
+            } else {
+                cli_out("${c.warning}Update failed:${c.reset} ${output}\n")
+                cli_out("Try manually: ${c.info}${info.update_command}${c.reset}\n")
+                1
+            }
+        },
+        .Notified { info } => {
+            cli_out("${c.success}Update available!${c.reset} ${info.current} → ${info.latest}\n")
+            cli_out("Run: ${c.info}${info.update_command}${c.reset}\n")
+            cli_out("Or enable auto-update: ${c.info}msh --auto-update${c.reset}\n")
+            0
+        },
+        .None => {
+            cli_out("${c.warning}Could not check for updates.${c.reset}\n")
+            0
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+pub fn run_cli() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.FsSys, std.sys.Stdio, std.sys.Clock } {
+    let args = std.os.args()
+    let config = load_config()
+    if args.len() == 0 {
+        cli_print_banner(config)
+        return 0
+    }
+    let first = args[0]
+    let c = ansi_colors(active_theme_name(config))
+
+    if should_run_startup_update_check(args) && config.check_for_updates {
+        if cached_update_banner() is .Some(info) {
+            for line in format_update_banner_lines(info).view_of() {
+                cli_err("${c.info}${line}${c.reset}")
+            }
+        }
+    }
+
+    match first {
+        "--help" | "-h" => {
+            cli_print_help(config)
+            return 0
+        },
+        "--version" | "-v" => {
+            cli_out("magic-shell v${APP_VERSION}\n")
+            return 0
+        },
+        "--check-update" => return cli_update_check(),
+        "--auto-update" => {
+            config.auto_update = true
+            config.check_for_updates = true
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Auto-update enabled${c.reset}\n")
+            return 0
+        },
+        "--no-auto-update" => {
+            config.auto_update = false
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Auto-update disabled${c.reset}\n")
+            return 0
+        },
+        "--no-update-check" => {
+            config.check_for_updates = false
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Update checking disabled${c.reset}\n")
+            return 0
+        },
+        "--enable-update-check" => {
+            config.check_for_updates = true
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Update checking enabled${c.reset}\n")
+            return 0
+        },
+        "--setup" => return cli_setup(),
+        "--models" => {
+            cli_print_models(config)
+            return 0
+        },
+        "--add-model" => return cli_add_custom_model(),
+        "--list-custom" => {
+            cli_print_custom_models(config)
+            return 0
+        },
+        "--remove-model" => {
+            let id = if args.len() > 1 { args[1].clone() } else {
+                cli_err("${c.error}Model ID is required for --remove-model${c.reset}")
+                return 1
+            }
+            if remove_custom_model(id) {
+                cli_out("${c.success}✓ Removed custom model \"${id}\"${c.reset}\n")
+                return 0
+            }
+            cli_err("${c.error}Custom model \"${id}\" not found${c.reset}")
+            return 1
+        },
+        "--model" => {
+            let arg: Option<str> = if args.len() > 1 { .Some(args[1].clone()) } else { .None }
+            return select_model_command(arg)
+        },
+        "--provider" => {
+            let arg: Option<str> = if args.len() > 1 { .Some(args[1].clone()) } else { .None }
+            return provider_command(arg)
+        },
+        "--themes" => {
+            cli_print_themes(config)
+            return 0
+        },
+        "--theme" => {
+            if args.len() < 2 {
+                cli_err("${c.error}Theme name is required for --theme${c.reset}")
+                return 1
+            }
+            let name = args[1]
+            if !is_theme(name) {
+                cli_err("${c.error}Unknown theme: ${name}${c.reset}")
+                cli_err("Available themes: opencode, tokyonight, catppuccin, gruvbox, nord, dracula, one-dark, matrix")
+                return 1
+            }
+            config.theme = name.clone()
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Theme set to ${name}${c.reset}\n")
+            return 0
+        },
+        "--repo-context" => {
+            config.repo_context = true
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Project context enabled${c.reset}\n")
+            cli_out("${c.dim}Magic Shell will now detect package.json scripts, Makefile targets, etc.${c.reset}\n")
+            return 0
+        },
+        "--no-repo-context" => {
+            config.repo_context = false
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Project context disabled${c.reset}\n")
+            return 0
+        },
+        "--safety" => {
+            if args.len() < 2 {
+                cli_err("${c.error}Safety level is required for --safety${c.reset}")
+                return 1
+            }
+            let raw = std.text.lower(args[1]).trim()
+            let level = SafetyLevel.from_slug(raw) ?? {
+                cli_err("${c.error}Unknown safety level: ${raw}${c.reset}")
+                cli_err("Valid levels: strict, moderate, relaxed")
+                cli_err("  strict   - Confirm all potentially dangerous commands")
+                cli_err("  moderate - Confirm high/critical severity commands (default)")
+                cli_err("  relaxed  - Only confirm critical commands")
+                return 1
+            }
+            config.safety_level = level
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Safety level set to ${raw}${c.reset}\n")
+            return 0
+        },
+        "--thinking" => {
+            if args.len() < 2 {
+                cli_err("${c.error}Thinking level is required for --thinking${c.reset}")
+                return 1
+            }
+            let raw = std.text.lower(args[1]).trim()
+            let level = ThinkingLevel.from_slug(raw) ?? {
+                cli_err("${c.error}Unknown thinking level: ${raw}${c.reset}")
+                cli_err("Valid levels: off, low, medium, high")
+                return 1
+            }
+            config.thinking_level = level
+            let _ = save_config(config)
+            cli_out("${c.success}✓ Thinking level set to ${raw}${c.reset}\n")
+            return 0
+        },
+        _ => {},
+    }
+
+    // Query mode.
+    let execute = false
+    let dry_run = false
+    let repo_override: Option<bool> = .None
+    let query_parts: Vec<str> = []
+    for arg in args.view_of() {
+        if arg == "-x" || arg == "--execute" {
+            execute = true
+        } else if arg == "-n" || arg == "--dry-run" {
+            dry_run = true
+        } else if arg == "-r" || arg == "--repo-context" {
+            repo_override = .Some(true)
+        } else if arg == "--no-repo-context" {
+            repo_override = .Some(false)
+        } else if !arg.starts_with("-") {
+            query_parts.push(arg.clone())
+        }
+    }
+    let query = std.text.join(query_parts, " ")
+    if query.trim().len() == 0 {
+        cli_err("${c.error}Error: No query provided${c.reset}")
+        cli_err("Usage: msh \"your query here\"")
+        return 1
+    }
+    run_translate(query, execute, dry_run, repo_override)
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.sys.FsSys,
+        http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+    } {
+        run_cli()
+    }
+}
+
+test "api key validation mirrors provider rules" {
+    assert validate_api_key("", .OpencodeZen) is .Some("API key cannot be empty")
+    assert validate_api_key("short", .OpencodeZen) is .Some("API key seems too short (expected at least 20 characters)")
+    assert validate_api_key("abcdefghijklmnopqrstuvwx", .OpencodeZen) is .Some("OpenCode Zen API keys typically start with 'sk-'")
+    assert validate_api_key("sk-abcdefghijklmnopqrstuvwx", .OpencodeZen) is .None
+    assert validate_api_key("abc defghijklmnopqrstuvwx", .Openrouter) is .Some("OpenRouter API keys typically start with 'sk-'")
+    assert validate_api_key("abcdefghijklmnopqrstuvwxyz", .VercelAiGateway) is .None
+}
+
+test "CLI outputs usage and version" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.FsSys, http.Client.Stub(.empty()) } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.push_arg("--version")
+        assert run_cli() == 0
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out == "magic-shell v1.2.9\n"
+    }
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.FsSys, http.Client.Stub(.empty()) } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.push_arg("--help")
+        assert run_cli() == 0
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("Natural language to terminal commands")
+        assert out.contains("--add-model")
+    }
+}

@@ -1,0 +1,280 @@
+/// Configuration, history and custom model persistence, ported from src/lib/config.ts.
+namespace magic_shell
+
+pub fn config_dir() -> str needs { std.sys.Env } {
+    std.path.join(home_dir(), ".magic-shell")
+}
+
+pub fn config_file() -> str needs { std.sys.Env } {
+    std.path.join(config_dir(), "config.json")
+}
+
+pub fn history_file() -> str needs { std.sys.Env } {
+    std.path.join(config_dir(), "history.json")
+}
+
+pub fn ensure_config_dir() needs { std.sys.Fs, std.sys.Env } {
+    let dir = config_dir()
+    let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => () }
+}
+
+priv fn write_config(config: Config) needs { std.sys.Fs, std.sys.Env } {
+    ensure_config_dir()
+    let path = config_file()
+    let _ = try { std.sys.write_text(path, std.json.encode_pretty(config))? } catch { std.sys.IoError { .. } => () }
+}
+
+pub fn load_config() -> Config needs { std.sys.Fs, std.sys.Env } {
+    ensure_config_dir()
+    let path = config_file()
+    let exists = std.sys.Fs.exists(path) ?? false
+    if !exists {
+        return Config.default()
+    }
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => { return Config.default() } }
+    let config: Config = try { std.json.decode<Config>(text)? } catch { std.json.Bad { .. } => { return Config.default() } }
+
+    // Keep custom selections, or repair a stale/unknown built-in model id.
+    let custom = false
+    for m in config.custom_models.view_of() {
+        if m.id == config.default_model { custom = true }
+    }
+    if config.provider != .Custom && !custom && configured_model(config.provider, config.default_model) is .None {
+        if provider_default_model(config.provider) is .Some(fallback) {
+            let fixed = Config { default_model: fallback.id.clone(), ..config }
+            write_config(fixed.clone())
+            return fixed
+        }
+    }
+    config
+}
+
+pub fn save_config(config: Config) -> bool needs { std.sys.Fs, std.sys.Env } {
+    ensure_config_dir()
+    let to_save = config
+    let path = config_file()
+    try {
+        std.sys.write_text(path, std.json.encode_pretty(to_save))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn env_non_empty(name: str) -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) if v.len() > 0 => .Some(v),
+        _ => .None,
+    }
+}
+
+pub fn get_api_key(provider: Provider) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let from_env: Option<str> = match provider {
+        .Openrouter => env_non_empty("OPENROUTER_API_KEY"),
+        .OpencodeZen => env_non_empty("OPENCODE_ZEN_API_KEY"),
+        .VercelAiGateway => match env_non_empty("AI_GATEWAY_API_KEY") {
+            .Some(v) => .Some(v),
+            .None => env_non_empty("VERCEL_AI_GATEWAY_API_KEY"),
+        },
+        .CloudflareAiGateway => match env_non_empty("CLOUDFLARE_AI_GATEWAY_API_KEY") {
+            .Some(v) => .Some(v),
+            .None => env_non_empty("CF_AIG_TOKEN"),
+        },
+        .WorkersAi => match env_non_empty("CLOUDFLARE_API_TOKEN") {
+            .Some(v) => .Some(v),
+            .None => env_non_empty("CLOUDFLARE_API_KEY"),
+        },
+        .Custom => .None,
+    }
+    if from_env is .Some(v) { return v }
+
+    if provider != .Custom {
+        let key_name = provider_keychain_key(provider)
+        if keychain_get(key_name) is .Some(v) { return v }
+    }
+
+    let config = load_config()
+    match provider {
+        .Openrouter => config.openrouter_api_key,
+        .OpencodeZen => config.opencode_zen_api_key,
+        .VercelAiGateway => config.vercel_ai_gateway_api_key,
+        .CloudflareAiGateway => config.cloudflare_ai_gateway_api_key,
+        .WorkersAi => config.workers_ai_api_key,
+        .Custom => "",
+    }
+}
+
+pub fn set_api_key(provider: Provider, key: str) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let config = load_config()
+    let stored = keychain_set(provider_keychain_key(provider), key)
+    let updated = if stored {
+        match provider {
+            .Openrouter => Config { provider, openrouter_api_key: "", ..config },
+            .OpencodeZen => Config { provider, opencode_zen_api_key: "", ..config },
+            .VercelAiGateway => Config { provider, vercel_ai_gateway_api_key: "", ..config },
+            .CloudflareAiGateway => Config { provider, cloudflare_ai_gateway_api_key: "", ..config },
+            .WorkersAi => Config { provider, workers_ai_api_key: "", ..config },
+            .Custom => Config { provider, ..config },
+        }
+    } else {
+        match provider {
+            .Openrouter => Config { provider, openrouter_api_key: key.clone(), ..config },
+            .OpencodeZen => Config { provider, opencode_zen_api_key: key.clone(), ..config },
+            .VercelAiGateway => Config { provider, vercel_ai_gateway_api_key: key.clone(), ..config },
+            .CloudflareAiGateway => Config { provider, cloudflare_ai_gateway_api_key: key.clone(), ..config },
+            .WorkersAi => Config { provider, workers_ai_api_key: key.clone(), ..config },
+            .Custom => Config { provider, ..config },
+        }
+    }
+    save_config(updated)
+}
+
+pub fn load_history() -> Vec<HistoryEntry> needs { std.sys.Fs, std.sys.Env } {
+    ensure_config_dir()
+    let path = history_file()
+    if !(std.sys.Fs.exists(path) ?? false) { return [] }
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => { return [] } }
+    let stored: Vec<StoredHistoryEntry> = try { std.json.decode<Vec<StoredHistoryEntry>>(text)? } catch { std.json.Bad { .. } => { return [] } }
+    let out: Vec<HistoryEntry> = []
+    for item in stored {
+        out.push(HistoryEntry {
+            input: item.input.clone(),
+            command: item.command.clone(),
+            output: item.output.clone(),
+            timestamp: item.timestamp,
+        })
+    }
+    out
+}
+
+pub fn save_history(history: Vec<HistoryEntry>) -> bool needs { std.sys.Fs, std.sys.Env } {
+    ensure_config_dir()
+    let list = history
+    let trimmed = if list.len() > 100 { list.slice(list.len() - 100, list.len()) } else { list }
+    let stored: Vec<StoredHistoryEntry> = []
+    for item in trimmed {
+        stored.push(StoredHistoryEntry {
+            input: item.input.clone(),
+            command: item.command.clone(),
+            output: item.output.clone(),
+            timestamp: item.timestamp,
+        })
+    }
+    let path = history_file()
+    try {
+        std.sys.write_text(path, std.json.encode(stored))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn add_to_history(entry: HistoryEntry) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let history = load_history()
+    history.push(entry.clone())
+    save_history(history)
+}
+
+pub fn get_custom_models() -> Vec<CustomModel> needs { std.sys.Fs, std.sys.Env } {
+    let config = load_config()
+    config.custom_models
+}
+
+pub fn get_custom_model(id: str) -> Option<CustomModel> needs { std.sys.Fs, std.sys.Env } {
+    for m in get_custom_models() {
+        if m.id == id { return .Some(m.clone()) }
+    }
+    .None
+}
+
+pub fn get_custom_model_api_key(model: CustomModel) -> str needs { std.sys.Process } {
+    if keychain_get(custom_model_keychain_key(model.id)) is .Some(v) { return v }
+    model.api_key.clone()
+}
+
+pub fn upsert_custom_model(model: CustomModel) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let config = load_config()
+    let models: Vec<CustomModel> = []
+    let replaced = false
+    for m in config.custom_models {
+        if m.id == model.id {
+            models.push(model.clone())
+            replaced = true
+        } else {
+            models.push(m.clone())
+        }
+    }
+    if !replaced {
+        models.push(model.clone())
+    }
+    let updated = Config { custom_models: models, ..config }
+    save_config(updated)
+}
+
+pub fn remove_custom_model(id: str) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let config = load_config()
+    let models: Vec<CustomModel> = []
+    let removed = false
+    for m in config.custom_models {
+        if m.id == id {
+            removed = true
+        } else {
+            models.push(m.clone())
+        }
+    }
+    if !removed { return false }
+    let updated = Config { custom_models: models, ..config }
+    save_config(updated)
+}
+
+test "legacy config decodes and defaults fill missing fields" {
+    let text = r#"{"provider":"opencode-zen","openrouterApiKey":"","opencodeZenApiKey":"","vercelAiGatewayApiKey":"","defaultModel":"deepseek-v4-flash-free","thinkingLevel":"low","safetyLevel":"moderate","dryRunByDefault":false,"blockedCommands":[":(){ :|:& };:","> /dev/sda","mkfs","dd if=/dev/zero","chmod -R 777 /","chown -R"],"confirmedDangerousPatterns":[],"repoContext":false,"checkForUpdates":true,"autoUpdate":false,"customModels":[],"theme":"nord"}"#
+    let config: Config = std.json.decode<Config>(text)?
+    assert config.provider == .OpencodeZen
+    assert config.thinking_level == .Low
+    assert config.safety_level == .Moderate
+    assert config.theme == "nord"
+    assert config.default_model == "deepseek-v4-flash-free"
+    assert config.cloudflare_ai_gateway_id == "default"
+    assert config.blocked_commands.len() == 6
+}
+
+test "config round trips custom models" {
+    let model = CustomModel {
+        id: "local",
+        name: "Local",
+        model_id: "qwen",
+        base_url: "http://127.0.0.1:1234/v1",
+        category: .Fast,
+    }
+    let encoded = std.json.encode(model)
+    assert encoded.contains("\"modelId\":\"qwen\"")
+    assert encoded.contains("\"baseUrl\":\"http://127.0.0.1:1234/v1\"")
+    let decoded: CustomModel = std.json.decode<CustomModel>(encoded)?
+    assert decoded.id == "local" && decoded.category == .Fast
+}
+
+test "fresh load uses defaults in a memory filesystem" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        let config = load_config()
+        assert config.provider == .OpencodeZen
+        assert config.default_model == "deepseek-v4-flash-free"
+        assert config.safety_level == .Moderate
+        let saved = save_config(Config { default_model: "gpt-6.3-astra", ..config })
+        assert saved
+        let loaded = load_config()
+        assert loaded.default_model == "gpt-6.3-astra"
+        assert loaded.provider == .OpencodeZen
+    }
+}
+
+test "unknown model falls back to provider default" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Fs.make_dir_all("/home/tester/.magic-shell")?
+        std.sys.write_text("/home/tester/.magic-shell/config.json", r#"{"provider":"openrouter","defaultModel":"gone/model"}"#)?
+        let config = load_config()
+        assert config.default_model == "deepseek/deepseek-v4.1-flash-1214"
+    }
+}

@@ -1,0 +1,352 @@
+/// Shared types for the Magic Shell Blood port.
+namespace magic_shell
+
+/// Simple error type used by the command-line layer.
+@derive(Show)
+pub struct Failure {
+    pub message: str,
+}
+
+pub fn failure(message: str) -> Failure {
+    Failure { message: message.clone() }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "kebab-case")
+pub enum Provider {
+    Openrouter,
+    OpencodeZen,
+    VercelAiGateway,
+    CloudflareAiGateway,
+    WorkersAi,
+    Custom,
+}
+
+pub fn Provider.slug(p: Provider) -> str {
+    match p {
+        .Openrouter => "openrouter",
+        .OpencodeZen => "opencode-zen",
+        .VercelAiGateway => "vercel-ai-gateway",
+        .CloudflareAiGateway => "cloudflare-ai-gateway",
+        .WorkersAi => "workers-ai",
+        .Custom => "custom",
+    }
+}
+
+pub fn Provider.from_slug(s: str) -> Option<Provider> {
+    match s {
+        "openrouter" => .Some(.Openrouter),
+        "opencode-zen" => .Some(.OpencodeZen),
+        "vercel-ai-gateway" => .Some(.VercelAiGateway),
+        "cloudflare-ai-gateway" => .Some(.CloudflareAiGateway),
+        "workers-ai" => .Some(.WorkersAi),
+        "custom" => .Some(.Custom),
+        _ => .None,
+    }
+}
+
+pub fn Provider.display_name(p: Provider) -> str {
+    match p {
+        .Openrouter => "OpenRouter",
+        .OpencodeZen => "OpenCode Zen",
+        .VercelAiGateway => "Vercel AI Gateway",
+        .CloudflareAiGateway => "Cloudflare AI Gateway",
+        .WorkersAi => "Cloudflare Workers AI",
+        .Custom => "Custom",
+    }
+}
+
+pub fn Provider.api_key_url(p: Provider) -> str {
+    match p {
+        .OpencodeZen => "https://opencode.ai/auth",
+        .Openrouter => "https://openrouter.ai/keys",
+        .VercelAiGateway => "https://vercel.com/docs/ai-gateway",
+        .CloudflareAiGateway => "https://developers.cloudflare.com/ai-gateway/",
+        .WorkersAi => "https://dash.cloudflare.com/profile/api-tokens",
+        .Custom => "",
+    }
+}
+
+pub fn Provider.builtin_all() -> Vec<Provider> {
+    [.OpencodeZen, .Openrouter, .VercelAiGateway, .CloudflareAiGateway, .WorkersAi]
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum ThinkingLevel {
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+pub fn ThinkingLevel.from_slug(s: str) -> Option<ThinkingLevel> {
+    match s {
+        "off" => .Some(.Off),
+        "low" => .Some(.Low),
+        "medium" => .Some(.Medium),
+        "high" => .Some(.High),
+        _ => .None,
+    }
+}
+
+pub fn ThinkingLevel.label(t: ThinkingLevel) -> str {
+    match t {
+        .Off => "off",
+        .Low => "low",
+        .Medium => "medium",
+        .High => "high",
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "kebab-case")
+pub enum ZenApiType {
+    OpenaiResponses,
+    Anthropic,
+    OpenaiCompatible,
+    Google,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "kebab-case")
+pub enum CostTier {
+    Free,
+    LowerCost,
+    Premium,
+}
+
+pub fn CostTier.label(c: CostTier) -> str {
+    match c {
+        .Free => "free",
+        .LowerCost => "lower-cost",
+        .Premium => "premium",
+    }
+}
+
+pub fn CostTier.rank(c: CostTier) -> u64 {
+    match c {
+        .Free => 0,
+        .LowerCost => 1,
+        .Premium => 2,
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Category {
+    Fast,
+    Smart,
+    Reasoning,
+}
+
+pub fn Category.label(c: Category) -> str {
+    match c {
+        .Fast => "fast",
+        .Smart => "smart",
+        .Reasoning => "reasoning",
+    }
+}
+
+pub fn Category.rank(c: Category) -> u64 {
+    match c {
+        .Fast => 0,
+        .Smart => 1,
+        .Reasoning => 2,
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum SafetyLevel {
+    Strict,
+    Moderate,
+    Relaxed,
+}
+
+pub fn SafetyLevel.from_slug(s: str) -> Option<SafetyLevel> {
+    match s {
+        "strict" => .Some(.Strict),
+        "moderate" => .Some(.Moderate),
+        "relaxed" => .Some(.Relaxed),
+        _ => .None,
+    }
+}
+
+pub fn SafetyLevel.label(s: SafetyLevel) -> str {
+    match s {
+        .Strict => "strict",
+        .Moderate => "moderate",
+        .Relaxed => "relaxed",
+    }
+}
+
+pub struct Model {
+    pub id: str,
+    pub name: str,
+    pub description: str,
+    pub category: Category,
+    pub provider: Provider,
+    pub context_length: u64,
+    pub cost: CostTier,
+    pub zen_api_type: Option<ZenApiType> = .None,
+    pub disabled: bool = false,
+    pub disabled_reason: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum SafetySeverity {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+pub fn SafetySeverity.label(s: SafetySeverity) -> str {
+    match s {
+        .Low => "low",
+        .Medium => "medium",
+        .High => "high",
+        .Critical => "critical",
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct CustomModel {
+    pub id: str,
+    pub name: str,
+    @std.Json(omit_empty: true)
+    pub description: str = "",
+    pub model_id: str,
+    pub base_url: str,
+    @std.Json(omit_empty: true)
+    pub api_key: str = "",
+    pub context_length: u64 = 8192,
+    pub category: Category = .Smart,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Config {
+    pub provider: Provider = .OpencodeZen,
+    pub openrouter_api_key: str = "",
+    pub opencode_zen_api_key: str = "",
+    @std.Json(omit_empty: true)
+    pub vercel_ai_gateway_api_key: str = "",
+    @std.Json(omit_empty: true)
+    pub cloudflare_ai_gateway_api_key: str = "",
+    @std.Json(omit_empty: true)
+    pub workers_ai_api_key: str = "",
+    pub cloudflare_account_id: str = "",
+    pub cloudflare_ai_gateway_id: str = "default",
+    pub default_model: str = "deepseek-v4-flash-free",
+    pub thinking_level: ThinkingLevel = .Low,
+    pub safety_level: SafetyLevel = .Moderate,
+    pub dry_run_by_default: bool = false,
+    pub blocked_commands: Vec<str> = [
+        ":(){ :|:& };:",
+        "> /dev/sda",
+        "mkfs",
+        "dd if=/dev/zero",
+        "chmod -R 777 /",
+        "chown -R",
+    ],
+    pub confirmed_dangerous_patterns: Vec<str> = [],
+    @std.Json(omit_empty: true)
+    pub theme: str = "opencode",
+    pub repo_context: bool = false,
+    pub check_for_updates: bool = true,
+    pub auto_update: bool = false,
+    pub custom_models: Vec<CustomModel> = [],
+}
+
+pub fn Config.default() -> Config {
+    Config {}
+}
+
+pub struct HistoryEntry {
+    pub input: str,
+    pub command: str,
+    pub output: str,
+    pub timestamp: u64,
+}
+
+@derive(std.Json)
+pub struct StoredHistoryEntry {
+    pub input: str,
+    pub command: str,
+    pub output: str,
+    pub timestamp: u64,
+}
+
+pub struct SafetyAnalysis {
+    pub is_dangerous: bool,
+    pub severity: SafetySeverity,
+    pub reason: Option<str>,
+    pub patterns: Vec<str>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ShellType {
+    Bash,
+    Zsh,
+    Fish,
+    Powershell,
+    Pwsh,
+    Cmd,
+    Nushell,
+    Sh,
+    Unknown,
+}
+
+pub fn ShellType.label(s: ShellType) -> str {
+    match s {
+        .Bash => "bash",
+        .Zsh => "zsh",
+        .Fish => "fish",
+        .Powershell => "powershell",
+        .Pwsh => "pwsh",
+        .Cmd => "cmd",
+        .Nushell => "nushell",
+        .Sh => "sh",
+        .Unknown => "unknown",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Platform {
+    Macos,
+    Linux,
+    Windows,
+    Unknown,
+}
+
+pub fn Platform.label(p: Platform) -> str {
+    match p {
+        .Macos => "macos",
+        .Linux => "linux",
+        .Windows => "windows",
+        .Unknown => "unknown",
+    }
+}
+
+pub struct ShellInfo {
+    pub shell: ShellType,
+    pub shell_path: str,
+    pub platform: Platform,
+    pub is_wsl: bool,
+    pub terminal_emulator: Option<str>,
+    pub home_dir: str,
+}
+
+pub struct RepoContext {
+    pub kind: str,
+    pub package_manager: Option<str>,
+    pub scripts: Vec<str>,
+    pub make_targets: Vec<str>,
+    pub cargo_commands: Vec<str>,
+    pub has_docker: bool,
+    pub has_git: bool,
+}

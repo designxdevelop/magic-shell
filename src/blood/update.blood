@@ -1,0 +1,444 @@
+/// Update checking, caching and package-manager installation, ported from legacy/src/lib/update-checker.ts.
+namespace magic_shell
+
+pub const APP_VERSION: str = "1.2.9"
+const UPDATE_REGISTRY_URL: str = "https://registry.npmjs.org/@austinthesing/magic-shell/latest"
+const UPDATE_PACKAGE_NAME: str = "@austinthesing/magic-shell"
+const UPDATE_CHECK_INTERVAL_MS: u64 = 86_400_000
+
+pub struct UpdateInfo {
+    pub current: str,
+    pub latest: str,
+    pub available: bool,
+    pub failed: bool,
+    pub update_command: str,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct UpdateCheckState {
+    last_check: u64 = 0,
+    latest_version: Option<str> = .None,
+    dismissed: Option<str> = .None,
+}
+
+pub struct UpdateTarget {
+    pub command: str,
+    pub args: Vec<str>,
+    pub env_key: str,
+    pub env_value: str,
+}
+
+pub struct UpdateResult {
+    pub success: bool,
+    pub output: str,
+}
+
+pub enum UpdateFlowResult {
+    None,
+    Failed,
+    UpToDate { current: str },
+    Notified { info: UpdateInfo },
+    Updated { info: UpdateInfo, success: bool, output: str },
+}
+
+priv fn version_part(parts: Vec<str>, index: u64) -> u64 {
+    if index >= parts.len() { return 0 }
+    let raw = parts[index]
+    let end = raw.len()
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if !(b >= '0' && b <= '9') {
+            end = i
+            break
+        }
+    }
+    if end == 0 { return 0 }
+    std.num.parse_u64(raw[0..end]) ?? 0
+}
+
+pub fn is_newer_version(latest: str, current: str) -> bool {
+    let a = latest.split(".")
+    let b = current.split(".")
+    for i in 0..3 {
+        let x = version_part(a, i)
+        let y = version_part(b, i)
+        if x > y { return true }
+        if x < y { return false }
+    }
+    false
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    if wall.ns <= 0 { 0 } else { (wall.ns / 1_000_000).to_u64() }
+}
+
+priv fn update_state_file() -> str needs { std.sys.Env } {
+    std.path.join(config_dir(), ".update-check")
+}
+
+priv fn load_update_state() -> UpdateCheckState needs { std.sys.Fs, std.sys.Env } {
+    ensure_config_dir()
+    let path = update_state_file()
+    if !(std.sys.Fs.exists(path) ?? false) { return UpdateCheckState {} }
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => { return UpdateCheckState {} } }
+    try {
+        std.json.decode<UpdateCheckState>(text)?
+    } catch {
+        std.json.Bad { .. } => UpdateCheckState {},
+    }
+}
+
+priv fn save_update_state(state: UpdateCheckState) needs { std.sys.Fs, std.sys.Env } {
+    ensure_config_dir()
+    let path = update_state_file()
+    let _ = try { std.sys.write_text(path, std.json.encode(state))? } catch { std.sys.IoError { .. } => () }
+}
+
+pub fn dismiss_update(version: str) needs { std.sys.Fs, std.sys.Env } {
+    let state = load_update_state()
+    let updated = UpdateCheckState { dismissed: .Some(version.clone()), ..state }
+    save_update_state(updated)
+}
+
+// ---------------------------------------------------------------------------
+// Package-manager target resolution
+// ---------------------------------------------------------------------------
+
+priv fn normalize_slashes(path: str) -> str {
+    let r = path.replace("\\", "/")
+    if r.ends_with("/") && r.len() > 1 { r[0..r.len() - 1].clone() } else { r }
+}
+
+priv fn last_slash(text: str) -> Option<u64> {
+    if text.len() == 0 { return .None }
+    let i = text.len()
+    while i > 0 {
+        i -= 1
+        if text.byte(i) == '/' { return .Some(i) }
+    }
+    .None
+}
+
+priv fn path_dirname(path: str) -> str {
+    if path.len() == 0 { return "" }
+    let trimmed = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    let idx = last_slash(trimmed) ?? { return "" }
+    if idx == 0 { return "/" }
+    trimmed[0..idx].clone()
+}
+
+priv fn path_basename(path: str) -> str {
+    if path.len() == 0 { return "" }
+    let trimmed = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    let idx = last_slash(trimmed) ?? { return trimmed }
+    trimmed[idx + 1..].clone()
+}
+
+pub fn get_update_target(package_root: str, version: str) -> Option<UpdateTarget> {
+    let normalized = normalize_slashes(package_root)
+    let package_spec = "${UPDATE_PACKAGE_NAME}@${version}"
+
+    if normalized.contains("/pnpm/global/") {
+        // pnpm's current global-dir may differ from this versioned installation.
+        return .None
+    }
+    if normalized.contains("/install/global/node_modules/") {
+        let global_root = path_dirname(path_dirname(path_dirname(normalized.clone())))
+        let bun_install = path_dirname(path_dirname(global_root))
+        return .Some(UpdateTarget {
+            command: "bun".clone(),
+            args: ["add".clone(), "-g".clone(), package_spec],
+            env_key: "BUN_INSTALL".clone(),
+            env_value: bun_install,
+        })
+    }
+    let suffix = "/node_modules/${UPDATE_PACKAGE_NAME}"
+    if normalized.ends_with(suffix) {
+        let parent = path_dirname(path_dirname(path_dirname(normalized.clone())))
+        let prefix = if path_basename(parent) == "lib" { path_dirname(parent) } else { parent }
+        return .Some(UpdateTarget {
+            command: "npm".clone(),
+            args: ["install".clone(), "-g".clone(), "--prefix".clone(), prefix, package_spec],
+            env_key: "".clone(),
+            env_value: "".clone(),
+        })
+    }
+    .None
+}
+
+priv fn quote_update_arg(arg: str) -> str {
+    if arg.len() == 0 { return "\"\"".clone() }
+    let needs_quote = arg.contains(" ") || arg.contains("\t") || arg.contains("\"")
+    if !needs_quote { return arg.clone() }
+    "\"${arg.replace("\"", "\\\"")}\""
+}
+
+pub fn format_update_command(target: Option<UpdateTarget>) -> str {
+    if target is .Some(t) {
+        let parts: Vec<str> = [quote_update_arg(t.command)]
+        for arg in t.args.view_of() {
+            parts.push(quote_update_arg(arg))
+        }
+        return std.text.join(parts, " ")
+    }
+    "Update this installation manually with its package manager."
+}
+
+priv fn resolve_update_target(version: str) -> Option<UpdateTarget> needs { std.sys.Fs, std.sys.Process } {
+    let self_path = std.sys.Process.self_path() ?? { return .None }
+    let resolved = std.path.resolve(self_path) ?? self_path
+    let directory = path_dirname(resolved)
+    while directory.len() > 0 && directory != "/" {
+        let metadata = std.path.join(directory, "package.json")
+        if std.sys.Fs.exists(metadata) ?? false {
+            let text = std.sys.Fs.read_text(metadata) ?? ""
+            let c = std.json.Cursor.new(text)
+            let name = (c.opt_str("name") ?? .None) ?? ""
+            if name == UPDATE_PACKAGE_NAME {
+                return get_update_target(directory, version)
+            }
+        }
+        let parent = path_dirname(directory)
+        if parent == directory { break }
+        directory = parent
+    }
+    .None
+}
+
+pub fn update_command_for_current_install(version: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    format_update_command(resolve_update_target(version))
+}
+
+pub fn perform_update(version: str) -> UpdateResult needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let target = resolve_update_target(version)
+    let update_command = format_update_command(target)
+    if target is .Some(t) {
+        let cmd = if t.env_key.len() > 0 && detect_platform() != .Windows {
+            let c = std.sys.command("env")
+            std.sys.arg(mut c, "${t.env_key}=${t.env_value}")
+            std.sys.arg(mut c, t.command)
+            for arg in t.args {
+                std.sys.arg(mut c, arg)
+            }
+            c
+        } else {
+            let c = std.sys.command(t.command)
+            for arg in t.args {
+                std.sys.arg(mut c, arg)
+            }
+            c
+        }
+        let out = std.sys.Process.run_status(cmd) ?? {
+            return UpdateResult { success: false, output: "Could not start the package manager.".clone() }
+        }
+        let success = match out.status {
+            .Code { code } => code == 0,
+            _ => false,
+        }
+        let combined = "${out.stdout}${out.stderr}".trim()
+        let output = if combined.len() > 0 { combined } else { update_command }
+        return UpdateResult { success, output }
+    }
+    UpdateResult {
+        success: false,
+        output: "Cannot identify this installation's package manager; update it manually.".clone(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Registry check with 24h cache
+// ---------------------------------------------------------------------------
+
+priv fn fetch_latest_version() -> Option<str> needs { http.Client } {
+    let base = http.ClientRequest.get(UPDATE_REGISTRY_URL)
+        .with_timeout(http.ClientTimeout { total_ms: 3_000 })
+    let req = try { base.with_header("Accept", "application/json")? } catch { _ => { return .None } }
+    let resp = http.Client.execute(req) ?? { return .None }
+    if resp.status != 200 { return .None }
+    let text = resp.text() ?? { return .None }
+    let c = std.json.Cursor.new(text)
+    match c.opt_str("version") ?? .None {
+        .Some(v) if v.len() > 0 => .Some(v),
+        _ => .None,
+    }
+}
+
+pub fn update_info_for(latest: str) -> UpdateInfo needs { std.sys.Fs, std.sys.Process } {
+    UpdateInfo {
+        current: APP_VERSION,
+        latest: latest.clone(),
+        available: true,
+        failed: false,
+        update_command: update_command_for_current_install(latest),
+    }
+}
+
+/// Cached update check (24h interval). `force` ignores the cache.
+pub fn check_update_cached(force: bool) -> UpdateInfo needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let state = load_update_state()
+    let now = now_ms()
+    let fresh_enough = !force && now >= state.last_check && now - state.last_check < UPDATE_CHECK_INTERVAL_MS
+    if fresh_enough {
+        if state.latest_version is .Some(latest) {
+            if is_newer_version(latest, APP_VERSION) {
+                let dismissed = match state.dismissed {
+                    .Some(v) => v == latest,
+                    .None => false,
+                }
+                if !dismissed {
+                    return update_info_for(latest)
+                }
+            }
+            if !is_newer_version(APP_VERSION, latest) {
+                return UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: update_command_for_current_install(latest) }
+            }
+        } else {
+            // No cached version yet: treat as up-to-date.
+            return UpdateInfo { current: APP_VERSION, latest: APP_VERSION, available: false, failed: false, update_command: "" }
+        }
+    }
+
+    let fetched = fetch_latest_version()
+    let updated = UpdateCheckState {
+        last_check: now,
+        latest_version: fetched.clone(),
+        dismissed: state.dismissed,
+    }
+    save_update_state(updated.clone())
+    match fetched {
+        .Some(latest) => {
+            let dismissed = match updated.dismissed {
+                .Some(v) => v == latest,
+                .None => false,
+            }
+            if is_newer_version(latest, APP_VERSION) && !dismissed {
+                update_info_for(latest)
+            } else {
+                UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: update_command_for_current_install(latest) }
+            }
+        },
+        .None => UpdateInfo { current: APP_VERSION, latest: "", available: false, failed: true, update_command: "" },
+    }
+}
+
+/// Reads only the cached state, without network I/O, for startup banners.
+pub fn cached_update_banner() -> Option<UpdateInfo> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let state = load_update_state()
+    if state.latest_version is .Some(latest) {
+        if is_newer_version(latest, APP_VERSION) {
+            let dismissed = match state.dismissed {
+                .Some(v) => v == latest,
+                .None => false,
+            }
+            if !dismissed {
+                return .Some(update_info_for(latest))
+            }
+        }
+    }
+    .None
+}
+
+pub fn check_update() -> UpdateInfo needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    check_update_cached(true)
+}
+
+pub fn process_update_check(check_enabled: bool, auto_update: bool, force: bool, install: bool) -> UpdateFlowResult needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    if !check_enabled && !force && !install {
+        return .None
+    }
+    let info = if force || install { check_update_cached(true) } else { check_update_cached(false) }
+    if info.failed {
+        if force || install { return .Failed }
+        return .None
+    }
+    if !info.available || info.latest.len() == 0 {
+        if force || install {
+            return .UpToDate { current: APP_VERSION }
+        }
+        return .None
+    }
+    if install || auto_update {
+        let result = perform_update(info.latest)
+        if result.success {
+            dismiss_update(info.latest)
+        }
+        return .Updated { info, success: result.success, output: result.output }
+    }
+    .Notified { info }
+}
+
+pub fn format_update_banner_lines(info: UpdateInfo) -> Vec<str> {
+    [
+        "Update available! ${info.current} → ${info.latest}".clone(),
+        "Run: ${info.update_command}".clone(),
+    ]
+}
+
+pub fn format_update_message_for_tui(info: UpdateInfo, auto_update: bool) -> str {
+    if auto_update {
+        return "Update available (${info.current} → ${info.latest}). Installing...".clone()
+    }
+    "Update available: ${info.current} → ${info.latest}\nRun /update to install, or /auto-update to enable automatic updates.".clone()
+}
+
+pub fn should_run_startup_update_check(args: Vec<str>) -> bool {
+    if args.len() == 0 { return false }
+    let first = args[0]
+    let skip = ["--version", "-v", "--check-update", "--auto-update", "--no-auto-update", "--no-update-check", "--enable-update-check"]
+    for flag in skip {
+        if first == flag { return false }
+    }
+    true
+}
+
+test "semver comparison" {
+    assert is_newer_version("1.3.0", "1.2.9")
+    assert is_newer_version("1.10.0", "1.9.9")
+    assert is_newer_version("2.0.0", "1.99.99")
+    assert !is_newer_version("1.2.9", "1.2.9")
+    assert !is_newer_version("1.2.8", "1.2.9")
+    assert !is_newer_version("1.2.9-beta.1", "1.2.9")
+}
+
+test "update targets match npm and bun global layouts" {
+    for prefix in ["/Users/austin/.local", "/Users/austin/.nvm/versions/node/v26.7.0", "/tmp/prefix with spaces"] {
+        let root = "${prefix}/lib/node_modules/@austinthesing/magic-shell"
+        let target = get_update_target(root, "1.1.9")
+        assert target is .Some(_)
+        if target is .Some(t) {
+            assert t.command == "npm"
+            let want_prefix = prefix.clone()
+            assert t.args == ["install", "-g", "--prefix", want_prefix.clone(), "@austinthesing/magic-shell@1.1.9"]
+            let shown = if want_prefix.contains(" ") { "\"${want_prefix}\"" } else { want_prefix.clone() }
+            assert format_update_command(.Some(t)) == "npm install -g --prefix ${shown} @austinthesing/magic-shell@1.1.9"
+        }
+    }
+    assert get_update_target("/Users/austin/.local/share/pnpm/global/v11/example/node_modules/@austinthesing/magic-shell", "latest") is .None
+    assert get_update_target("/tmp/magic-shell-checkout", "latest") is .None
+    assert format_update_command(.None) == "Update this installation manually with its package manager."
+}
+
+test "windows npm and custom bun roots are recognized" {
+    let win = get_update_target("C:\\Users\\austin\\AppData\\Roaming\\npm\\node_modules\\@austinthesing\\magic-shell", "latest")
+    assert win is .Some(_)
+    if win is .Some(t) {
+        assert t.command == "npm"
+        assert t.args == ["install", "-g", "--prefix", "C:/Users/austin/AppData/Roaming/npm", "@austinthesing/magic-shell@latest"]
+    }
+    let bun = get_update_target("/custom-bun/install/global/node_modules/@austinthesing/magic-shell", "latest")
+    assert bun is .Some(_)
+    if bun is .Some(t) {
+        assert t.command == "bun"
+        assert t.args == ["add", "-g", "@austinthesing/magic-shell@latest"]
+        assert t.env_key == "BUN_INSTALL" && t.env_value == "/custom-bun"
+    }
+}
+
+test "startup update check skips utility flags" {
+    assert !should_run_startup_update_check([])
+    assert !should_run_startup_update_check(["--version"])
+    assert !should_run_startup_update_check(["--check-update"])
+    assert should_run_startup_update_check(["list files"])
+}

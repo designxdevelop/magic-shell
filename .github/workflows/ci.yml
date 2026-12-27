@@ -7,136 +7,40 @@ on:
     branches: [main]
 
 jobs:
-  test:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+  blood:
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
 
-      - name: Install dependencies
-        run: bun install
+      - name: Install Blood
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Type check
-        run: bun run typecheck
+      - name: Fetch packages
+        run: blood pkg fetch --frozen
+
+      - name: Check
+        run: blood check
+
+      - name: Lint
+        run: blood lint
 
       - name: Test
-        run: bun test
+        run: blood test
 
       - name: Build
-        run: bun run build
-
-      - name: Verify build output
         run: |
-          test -f dist/index.js || exit 1
-          test -f dist/cli.js || exit 1
-        shell: bash
-
-  website:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    defaults:
-      run:
-        working-directory: website
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-
-      - name: Setup Bun for model catalog generation
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Type check
-        run: npm run typecheck
-
-      - name: Build
-        run: npm run build
-
-  # Auto-create version tag when package.json version changes on main
-  auto-tag:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, website]
-    outputs:
-      changed: ${{ steps.version.outputs.changed }}
-      tag: v${{ steps.version.outputs.current }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Check for version change
-        id: version
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          # Get current version from package.json
-          CURRENT_VERSION=$(jq -r '.version' package.json)
-          echo "current=$CURRENT_VERSION" >> $GITHUB_OUTPUT
-
-          # Get previous version from the commit before
-          git show "$BEFORE_SHA:package.json" > /tmp/prev-package.json 2>/dev/null || echo '{"version":"0.0.0"}' > /tmp/prev-package.json
-          PREV_VERSION=$(jq -r '.version' /tmp/prev-package.json)
-          echo "previous=$PREV_VERSION" >> $GITHUB_OUTPUT
-
-          # Check if version changed
-          if [ "$CURRENT_VERSION" != "$PREV_VERSION" ] || ! git rev-parse --verify "refs/tags/v$CURRENT_VERSION" >/dev/null 2>&1; then
-            echo "changed=true" >> $GITHUB_OUTPUT
-            echo "Version changed or release tag missing: $CURRENT_VERSION"
-          else
-            echo "changed=false" >> $GITHUB_OUTPUT
-            echo "Version unchanged: $CURRENT_VERSION"
-          fi
-
-      - name: Check if tag exists
-        if: steps.version.outputs.changed == 'true'
-        id: tag-check
-        run: |
-          TAG="v${{ steps.version.outputs.current }}"
-          if git ls-remote --tags origin | grep -q "refs/tags/$TAG"; then
-            echo "exists=true" >> $GITHUB_OUTPUT
-            echo "Tag $TAG already exists"
-          else
-            echo "exists=false" >> $GITHUB_OUTPUT
-            echo "Tag $TAG does not exist"
-          fi
-
-      - name: Create and push tag
-        if: steps.version.outputs.changed == 'true' && steps.tag-check.outputs.exists == 'false'
-        run: |
-          TAG="v${{ steps.version.outputs.current }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "Release $TAG"
-          git push origin "$TAG"
-          echo "Created and pushed tag: $TAG"
-          echo "CI invokes the reusable Release workflow after this job"
-
-  release:
-    needs: auto-tag
-    if: needs.auto-tag.outputs.changed == 'true'
-    permissions:
-      contents: write
-      id-token: write
-    uses: ./.github/workflows/release.yml
-    with:
-      tag: ${{ needs.auto-tag.outputs.tag }}
+          mkdir -p dist
+          blood build -o dist/msh
+          blood build magic_shell_tui.main -o dist/mshell
+          test -x dist/msh
+          test -x dist/mshell

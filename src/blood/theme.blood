@@ -1,0 +1,159 @@
+/// Color themes and ANSI helpers, ported from src/lib/theme.ts.
+namespace magic_shell
+
+pub struct ThemeColors {
+    pub primary: str,
+    pub secondary: str,
+    pub accent: str,
+    pub error: str,
+    pub warning: str,
+    pub success: str,
+    pub info: str,
+    pub text: str,
+    pub text_muted: str,
+    pub background: str,
+    pub background_panel: str,
+    pub background_element: str,
+    pub border: str,
+    pub border_active: str,
+    pub border_subtle: str,
+}
+
+pub struct AnsiColors {
+    pub reset: str,
+    pub bold: str,
+    pub dim: str,
+    pub primary: str,
+    pub secondary: str,
+    pub accent: str,
+    pub text: str,
+    pub text_muted: str,
+    pub error: str,
+    pub warning: str,
+    pub success: str,
+    pub info: str,
+}
+
+pub fn theme_names() -> [str; 8] {
+    ["opencode", "tokyonight", "catppuccin", "gruvbox", "nord", "dracula", "one-dark", "matrix"]
+}
+
+pub fn is_theme(name: str) -> bool {
+    for candidate in theme_names() {
+        if candidate == name { return true }
+    }
+    false
+}
+
+pub fn active_theme_name(config: Config) -> str {
+    if is_theme(config.theme) { config.theme.clone() } else { "opencode" }
+}
+
+pub fn theme_colors(name: str) -> ThemeColors {
+    match name {
+        "tokyonight" => ThemeColors {
+            primary: "#82aaff", secondary: "#c099ff", accent: "#ff966c",
+            error: "#ff757f", warning: "#ff966c", success: "#c3e88d", info: "#82aaff",
+            text: "#c8d3f5", text_muted: "#828bb8",
+            background: "#1a1b26", background_panel: "#1e2030", background_element: "#222436",
+            border: "#737aa2", border_active: "#9099b2", border_subtle: "#545c7e",
+        },
+        "catppuccin" => ThemeColors {
+            primary: "#89b4fa", secondary: "#cba6f7", accent: "#f5c2e7",
+            error: "#f38ba8", warning: "#f9e2af", success: "#a6e3a1", info: "#94e2d5",
+            text: "#cdd6f4", text_muted: "#bac2de",
+            background: "#1e1e2e", background_panel: "#181825", background_element: "#11111b",
+            border: "#313244", border_active: "#45475a", border_subtle: "#585b70",
+        },
+        "gruvbox" => ThemeColors {
+            primary: "#83a598", secondary: "#d3869b", accent: "#8ec07c",
+            error: "#fb4934", warning: "#fe8019", success: "#b8bb26", info: "#fabd2f",
+            text: "#ebdbb2", text_muted: "#928374",
+            background: "#282828", background_panel: "#3c3836", background_element: "#504945",
+            border: "#665c54", border_active: "#ebdbb2", border_subtle: "#504945",
+        },
+        "nord" => ThemeColors {
+            primary: "#88C0D0", secondary: "#81A1C1", accent: "#8FBCBB",
+            error: "#BF616A", warning: "#D08770", success: "#A3BE8C", info: "#88C0D0",
+            text: "#ECEFF4", text_muted: "#8B95A7",
+            background: "#2E3440", background_panel: "#3B4252", background_element: "#434C5E",
+            border: "#434C5E", border_active: "#4C566A", border_subtle: "#434C5E",
+        },
+        "dracula" => ThemeColors {
+            primary: "#bd93f9", secondary: "#ff79c6", accent: "#8be9fd",
+            error: "#ff5555", warning: "#ffb86c", success: "#50fa7b", info: "#8be9fd",
+            text: "#f8f8f2", text_muted: "#6272a4",
+            background: "#282a36", background_panel: "#21222c", background_element: "#1e1f29",
+            border: "#44475a", border_active: "#6272a4", border_subtle: "#383a46",
+        },
+        "one-dark" => ThemeColors {
+            primary: "#61afef", secondary: "#c678dd", accent: "#56b6c2",
+            error: "#e06c75", warning: "#d19a66", success: "#98c379", info: "#61afef",
+            text: "#abb2bf", text_muted: "#5c6370",
+            background: "#282c34", background_panel: "#21252b", background_element: "#1e2227",
+            border: "#3e4451", border_active: "#4d5566", border_subtle: "#353b45",
+        },
+        "matrix" => ThemeColors {
+            primary: "#00ff00", secondary: "#00cc00", accent: "#00ff66",
+            error: "#ff0000", warning: "#ffff00", success: "#00ff00", info: "#00ffff",
+            text: "#00ff00", text_muted: "#008800",
+            background: "#000000", background_panel: "#001100", background_element: "#002200",
+            border: "#003300", border_active: "#00ff00", border_subtle: "#002200",
+        },
+        _ => ThemeColors {
+            primary: "#fab283", secondary: "#5c9cf5", accent: "#9d7cd8",
+            error: "#e06c75", warning: "#f5a742", success: "#7fd88f", info: "#56b6c2",
+            text: "#eeeeee", text_muted: "#808080",
+            background: "#0a0a0a", background_panel: "#141414", background_element: "#1e1e1e",
+            border: "#484848", border_active: "#606060", border_subtle: "#3c3c3c",
+        },
+    }
+}
+
+priv fn hex_digit(b: u8) -> u64 {
+    if b >= '0' && b <= '9' { return (b - '0').to_u64() }
+    if b >= 'a' && b <= 'f' { return (b - 'a').to_u64() + 10 }
+    if b >= 'A' && b <= 'F' { return (b - 'A').to_u64() + 10 }
+    0
+}
+
+pub fn hex_to_ansi(hex: str) -> str {
+    if hex.len() < 7 || hex.byte(0) != '#' { return "\x1b[38;2;255;255;255m" }
+    let r = hex_digit(hex.byte(1)) * 16 + hex_digit(hex.byte(2))
+    let g = hex_digit(hex.byte(3)) * 16 + hex_digit(hex.byte(4))
+    let b = hex_digit(hex.byte(5)) * 16 + hex_digit(hex.byte(6))
+    "\x1b[38;2;${r};${g};${b}m"
+}
+
+pub fn ansi_colors(theme_name: str) -> AnsiColors {
+    let t = theme_colors(theme_name)
+    AnsiColors {
+        reset: "\x1b[0m",
+        bold: "\x1b[1m",
+        dim: "\x1b[2m",
+        primary: hex_to_ansi(t.primary),
+        secondary: hex_to_ansi(t.secondary),
+        accent: hex_to_ansi(t.accent),
+        text: hex_to_ansi(t.text),
+        text_muted: hex_to_ansi(t.text_muted),
+        error: hex_to_ansi(t.error),
+        warning: hex_to_ansi(t.warning),
+        success: hex_to_ansi(t.success),
+        info: hex_to_ansi(t.info),
+    }
+}
+
+test "theme lookup falls back to opencode" {
+    assert is_theme("matrix")
+    assert !is_theme("missing")
+    assert theme_colors("missing").primary == "#fab283"
+    assert theme_colors("nord").background == "#2E3440"
+    assert theme_names().len() == 8
+}
+
+test "hex colors become 24-bit ANSI" {
+    assert hex_to_ansi("#fab283") == "\x1b[38;2;250;178;131m"
+    let a = ansi_colors("matrix")
+    assert a.primary == "\x1b[38;2;0;255;0m"
+    assert a.reset == "\x1b[0m"
+}

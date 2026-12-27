@@ -1,0 +1,192 @@
+/// Minimal repository context detection, ported from src/lib/repo-context.ts.
+namespace magic_shell
+
+priv fn repo_exists(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(dir, name)
+    std.sys.Fs.exists(path) ?? false
+}
+
+priv fn repo_read(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(dir, name)
+    if !(std.sys.Fs.exists(path) ?? false) { return .None }
+    let text = std.sys.Fs.read_text(path) ?? { return .None }
+    .Some(text)
+}
+
+priv fn package_manager(cwd: str, package_json: str) -> Option<str> needs { std.sys.Fs } {
+    if repo_exists(cwd, "bun.lockb") || repo_exists(cwd, "bun.lock") { return .Some("bun") }
+    if repo_exists(cwd, "pnpm-lock.yaml") { return .Some("pnpm") }
+    if repo_exists(cwd, "yarn.lock") { return .Some("yarn") }
+    if repo_exists(cwd, "package-lock.json") { return .Some("npm") }
+    let parsed = std.json.Value.parse(package_json) ?? { return .None }
+    match parsed.get_view("packageManager") {
+        .Some(v) => match v.as_str_view() {
+            .Some(raw) => {
+                let pm = raw.to_owned()
+                let at = try { pm.find("@")? } catch { std.NotFound { .. } => 0 }
+                if at > 0 { .Some(pm[0..at].clone()) } else { .Some(pm) }
+            },
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn package_scripts(package_json: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parsed = std.json.Value.parse(package_json) ?? { return out }
+    if parsed.get_view("scripts") is .Some(scripts) {
+        if scripts is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                out.push(keys[i].clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn is_make_name_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+priv fn make_targets(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if line.len() == 0 { continue }
+        let first = line.byte(0)
+        if first == ' ' || first == '\t' || first == '#' { continue }
+        let colon = line.find(":") ?? { continue }
+        if colon == 0 { continue }
+        let head = line[0..colon]
+        let sp = head.find(" ") ?? head.len()
+        let name = head[0..sp]
+        if name.len() == 0 { continue }
+        let ok_first = (name.byte(0) >= 'a' && name.byte(0) <= 'z') || (name.byte(0) >= 'A' && name.byte(0) <= 'Z') || name.byte(0) == '_'
+        if !ok_first || name.byte(0) == '_' { continue }
+        let valid = true
+        for i in 1..name.len() {
+            if !is_make_name_char(name.byte(i)) { valid = false }
+        }
+        if !valid { continue }
+        if !out.contains(name) {
+            out.push(name.clone())
+        }
+    }
+    out
+}
+
+pub fn detect_repo_context(cwd: str) -> Option<RepoContext> needs { std.sys.Fs } {
+    let has_git = repo_exists(cwd, ".git")
+    let has_docker = repo_exists(cwd, "Dockerfile")
+        || repo_exists(cwd, "docker-compose.yml")
+        || repo_exists(cwd, "docker-compose.yaml")
+    let detected = has_git || has_docker
+    let kind = "unknown"
+    let pkg_manager: Option<str> = .None
+    let scripts: Vec<str> = []
+    let targets: Vec<str> = []
+    let cargo: Vec<str> = []
+
+    if repo_exists(cwd, "package.json") {
+        detected = true
+        kind = "node"
+        if repo_read(cwd, "package.json") is .Some(text) {
+            pkg_manager = package_manager(cwd, text)
+            scripts = package_scripts(text)
+        }
+    }
+
+    if repo_read(cwd, "Makefile") is .Some(text) {
+        detected = true
+        if kind == "unknown" { kind = "make" }
+        targets = make_targets(text)
+    }
+
+    if repo_exists(cwd, "Cargo.toml") {
+        detected = true
+        kind = "rust"
+        cargo = ["build", "run", "test", "check", "clippy", "fmt", "doc"]
+    }
+
+    if repo_exists(cwd, "pyproject.toml") || repo_exists(cwd, "setup.py") || repo_exists(cwd, "requirements.txt") {
+        detected = true
+        if kind == "unknown" { kind = "python" }
+    }
+
+    if repo_exists(cwd, "go.mod") {
+        detected = true
+        if kind == "unknown" { kind = "go" }
+    }
+
+    if !detected {
+        return .None
+    }
+
+    .Some(RepoContext {
+        kind: kind.clone(),
+        package_manager: pkg_manager,
+        scripts,
+        make_targets: targets,
+        cargo_commands: cargo,
+        has_docker,
+        has_git,
+    })
+}
+
+pub fn format_repo_context(context: RepoContext) -> str {
+    let lines: Vec<str> = []
+    lines.push("Project type: ${context.kind}")
+    if context.package_manager is .Some(pm) {
+        lines.push("Package manager: ${pm}")
+    }
+    if context.scripts.len() > 0 {
+        let shown = if context.scripts.len() > 15 { context.scripts.slice(0, 15) } else { context.scripts.clone() }
+        let suffix = ""
+        if context.scripts.len() > 15 {
+            suffix = " (+${context.scripts.len() - 15} more)"
+        }
+        lines.push("Available scripts: ${std.text.join(shown, ", ")}$suffix")
+    }
+    if context.make_targets.len() > 0 {
+        let shown = if context.make_targets.len() > 15 { context.make_targets.slice(0, 15) } else { context.make_targets.clone() }
+        let suffix = ""
+        if context.make_targets.len() > 15 {
+            suffix = " (+${context.make_targets.len() - 15} more)"
+        }
+        lines.push("Make targets: ${std.text.join(shown, ", ")}$suffix")
+    }
+    if context.cargo_commands.len() > 0 {
+        lines.push("Cargo commands: ${std.text.join(context.cargo_commands, ", ")}")
+    }
+    if context.has_docker {
+        lines.push("Docker: available")
+    }
+    if context.has_git {
+        lines.push("Git: initialized")
+    }
+    std.text.join(lines, "\n")
+}
+
+test "detects node project context" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo")?
+        std.sys.write_text("/repo/package.json", r#"{"scripts":{"dev":"vite","build":"tsc"},"packageManager":"pnpm@8.0.0"}"#)?
+        std.sys.Fs.make_dir_all("/repo/.git")?
+        let ctx = detect_repo_context("/repo")
+        assert ctx is .Some(_)
+        if ctx is .Some(found) {
+            assert found.kind == "node"
+            assert found.package_manager == .Some("pnpm")
+            assert found.scripts.len() == 2
+            assert found.has_git
+            let text = format_repo_context(found)
+            assert text.contains("Available scripts: dev, build")
+            assert text.contains("Git: initialized")
+        }
+    }
+}
+
+test "make targets ignore internals" {
+    let targets = make_targets(".PHONY: build\nbuild: main.o\n_test:\nserve: \n")
+    assert targets == ["build", "serve"]
+}

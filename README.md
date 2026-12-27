@@ -1,152 +1,217 @@
-# Magic Shell
+# Magic Shell (Blood)
 
-> Transform natural language into terminal commands with AI-powered translation, built-in safety, and a polished v1.0 terminal UI.
+> Natural language to terminal commands, implemented in [Blood](https://blood-lang.org/).
 
-Magic Shell is an open-source CLI that turns plain English into shell commands. Use `msh` for fast one-shot translations or `mshell` for the interactive TUI with command palettes, slash commands, model switching, themes, safety controls, and command history.
+Magic Shell turns plain English into shell commands. `msh` is the one-shot CLI; `mshell` is the interactive full-screen TUI with command palette, model/provider/theme pickers, safety confirmation, and history.
 
-## v1.0
+The project was converted from TypeScript/Bun to Blood. The original implementation is preserved under [`legacy/`](legacy/) for reference and is not part of the Blood build.
 
-Magic Shell 1.0 is focused on day-to-day terminal UX:
+- **Product page and benchmarks:** <https://designxdevelop.com/tools/magic-shell/>
+- **Full documentation (migrated from mshell.dev):** <https://designxdevelop.com/tools/magic-shell/docs/>
 
-- Unified command palettes for commands, slash commands, models, providers, themes, safety, thinking level, onboarding, and API key setup.
-- Slash commands now open the same picker actions as the command palette instead of submitting `/models` or `/providers` as plain text.
-- `Esc` and `Ctrl+C` close active modals before exiting the app.
-- Safety and thinking controls now open explicit pickers instead of blindly cycling values.
-- Model and provider pickers use clearer descriptions and consistent category/cost labels.
+The standalone site now lives in the [dxd-2026 repository](https://github.com/designxdevelop/dxd-2026) under `/tools/magic-shell/`. Benchmark: the Blood CLI is 8–16× faster to start, 5–6× faster for translation and dry-run, and about 3× faster for translate-and-run than the legacy Bun bundle (`benchmarks/results.json`).
 
-## Install
+> **Blood is early pre-alpha.** Its cryptography and TLS (used by `pkg/http` for HTTPS) are unaudited. See the [Blood repository](https://github.com/anomalyco/blood) for current platform support.
 
-```bash
-bun add -g @austinthesing/magic-shell@latest
-```
+## Requirements
 
-Other package managers:
+- Blood installed from <https://github.com/anomalyco/blood> (`~/.blood/bin/blood`; tested with `0.0.24`)
+- Xcode Command Line Tools on macOS 15+ arm64, or Clang 16+ on supported Linux
+- `package.lock` pins the Blood packages (`regex`, `http`, `tui`, and their grants)
 
-```bash
-npm install -g @austinthesing/magic-shell@latest
-pnpm add -g @austinthesing/magic-shell@latest
-yarn global add @austinthesing/magic-shell@latest
-```
-
-From source:
+If Blood is not installed yet:
 
 ```bash
-git clone https://github.com/austin-thesing/magic-shell.git
-cd magic-shell
-bun install
-bun run build
-bun link
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+blood --version
 ```
 
-## Quick Start
+## Build and run
 
 ```bash
-msh --setup
-mshell
+blood pkg fetch          # restore pinned dependencies (already cached locally if present)
+make build               # or: bun run build
+./dist/msh --version
+./dist/mshell
 ```
 
-You can also provide API keys with environment variables:
+`make build` (or `bun run build`) produces:
+
+- `dist/msh` — CLI (`magic_shell.main`)
+- `dist/mshell` — interactive TUI (`magic_shell_tui.main`)
+
+During development:
+
+```bash
+blood run                         # CLI with arguments: blood run -- --version
+blood run magic_shell_tui.main    # TUI
+blood check                       # whole package
+blood test                        # all Blood tests
+blood lint
+```
+
+Optional `make` targets: `make test`, `make check`, `make lint`, `make dev`, `make dev-tui`.
+
+## Quick start
+
+```bash
+./dist/msh --setup
+./dist/msh "list all javascript files"
+./dist/mshell
+```
+
+API keys can also come from the environment (highest priority):
 
 ```bash
 export OPENCODE_ZEN_API_KEY="your-key-here"
 export OPENROUTER_API_KEY="your-key-here"
 ```
 
-## CLI Usage
+Keys are resolved in this order: environment → system keychain → `~/.magic-shell/config.json` fallback.
+
+## CLI usage
 
 ```bash
-msh "list all javascript files"
-msh -x "show disk usage"
-msh -n "delete all node_modules folders"
-msh -r "run the dev server"
+msh "list all javascript files"   # print the translated command
+msh -x "show disk usage"          # translate and execute (refuses dangerous commands)
+msh -n "delete all node_modules"  # dry run with safety analysis
+msh -r "run the dev server"       # include project context for one query
 ```
 
 | Command | Description |
 | --- | --- |
-| `msh <query>` | Translate a natural-language query to a shell command |
-| `msh -x <query>` | Translate and execute immediately |
+| `msh <query>` | Translate a query to a shell command and print it |
+| `msh -x <query>` | Translate and execute; dangerous commands are refused |
 | `msh -n <query>` | Dry run with safety analysis |
-| `msh -r <query>` | Include project context for one query |
-| `mshell` | Launch interactive TUI mode |
-| `msh --setup` | Configure provider and API keys |
-| `msh --models` | List available models |
-| `msh --model <id>` | Set the default model |
-| `msh --provider <name>` | Set the active provider |
-| `msh --safety <level>` | Set safety level: `strict`, `moderate`, `relaxed` |
-| `msh --thinking <level>` | Set thinking level: `off`, `low`, `medium`, `high` |
-| `msh --themes` | List themes |
-| `msh --theme <name>` | Set theme |
-| `msh --repo-context` | Enable project context detection |
-| `msh --add-model` | Add a custom OpenAI-compatible model |
-| `msh --list-custom` | List custom models |
-| `msh --remove-model <id>` | Remove a custom model |
+| `msh -r <query>` | Include project context (`package.json` scripts, Makefile targets, etc.) |
+| `msh --setup` | Configure provider and API key |
+| `msh --models` | List models per provider (sorted by cost then category) |
+| `msh --model <id>` | Set default model (built-in or custom) |
+| `msh --provider <name>` | Set provider: `opencode-zen`, `openrouter`, `vercel-ai-gateway`, `cloudflare-ai-gateway`, `workers-ai` |
+| `msh --add-model` | Add a custom OpenAI-compatible model (LM Studio, Ollama, etc.) |
+| `msh --list-custom` / `--remove-model <id>` | Manage custom models |
+| `msh --themes` / `--theme <name>` | List or set CLI color themes |
+| `msh --safety <strict\|moderate\|relaxed>` | Set safety level (default `moderate`) |
+| `msh --thinking <off\|low\|medium\|high>` | Set reasoning level (default `low`) |
+| `msh --repo-context` / `--no-repo-context` | Toggle project context (default off) |
+| `msh --check-update` | Check npm for a newer Magic Shell version |
+| `msh --auto-update` / `--no-auto-update` | Toggle the auto-update preference |
+| `msh --no-update-check` / `--enable-update-check` | Toggle update checking |
+| `msh --version` / `--help` | Version or full help |
 
-## TUI Usage
+`msh` never runs shell commands without `-x`, and `-x` exits `1` without executing when the safety analyzer marks the command dangerous at its level. Translated commands are cleaned of code fences, wrapping backticks, and `Command:`/`Shell:` prefixes.
 
-Launch the interactive app:
+## Interactive TUI
 
 ```bash
-mshell
+./dist/mshell
 ```
 
-Core shortcuts:
+The TUI is built with Blood's `tui` package: a full-screen transcript, status bar, prompt, and keyboard-driven panels.
+
+- **Prompt:** type a request and press Enter. Slash commands start with `/`; `!cmd` runs a direct shell command. Common direct commands (`ls`, `pwd`, `git`, `cd`, `npm`, `bun`, …) bypass the model.
+- **Safety:** dangerous model-translated commands show a confirmation panel: `Enter` runs, `e` loads the command into the prompt, `c` prints it for copying, `Esc` cancels. Safe commands run immediately unless dry-run is on.
+- **Output:** `o` with an empty prompt expands/collapses the latest result preview.
+- **Panels:** selectors filter as you type; `Up`/`Down` move, `Enter` selects, `Esc` closes.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+P` | Open the command palette |
-| `/` | Open slash commands from the prompt |
-| `Ctrl+X M` | Open model picker |
-| `Ctrl+X T` | Open theme picker |
-| `Ctrl+Y` | Open safety level picker |
-| `Ctrl+T` | Open thinking level picker |
-| `Esc` | Close the active modal |
-| `Ctrl+C` | Close the active modal, then exit when no modal is open |
-| `Ctrl+D` | Exit |
-| `Ctrl+X Q` | Exit |
+| `Ctrl+P` | Command palette |
+| `/` | Slash-command suggestions |
+| `Ctrl+X M` | Model picker |
+| `Ctrl+X T` | Theme picker |
+| `Ctrl+Y` | Safety level picker |
+| `Ctrl+T` | Thinking level picker |
+| `Ctrl+X Q`, `Ctrl+D` | Exit |
+| `Esc` / `Ctrl+C` | Close panel, cancel confirmation/edit, clear prompt, then exit on `Ctrl+C` |
 
-Slash commands expose the same functionality as the command palette:
+Slash commands: `/help`, `/models` or `/model`, `/providers` or `/provider`, `/themes` or `/theme`, `/safety`, `/thinking` or `/think`, `/dry`, `/repo`, `/config`, `/history`, `/update`, `/auto-update`, `/clear`, `/exit`/`/quit`. Legacy `!help`, `!model`, `!dry`, etc. are accepted as slash aliases.
 
-| Command | Action |
+## Providers and models
+
+Supported providers and request formats:
+
+| Provider | Endpoint / format |
 | --- | --- |
-| `/models` | Select model |
-| `/providers` | Switch provider |
-| `/themes` | Select theme |
-| `/safety` | Select safety level |
-| `/thinking` | Select thinking level |
-| `/dry` | Toggle dry-run mode |
-| `/config` | Show config |
-| `/history` | Show history |
-| `/clear` | Clear chat |
-| `/help` | Show help |
-| `/exit` | Exit |
+| OpenCode Zen | `https://opencode.ai/zen/v1`: OpenAI-compatible chat, OpenAI Responses, Anthropic Messages, and Gemini `generateContent` routes by model metadata |
+| OpenRouter | `https://openrouter.ai/api/v1/chat/completions` |
+| Vercel AI Gateway | `https://ai-gateway.vercel.sh/v1/chat/completions` |
+| Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions` with `cf-aig-authorization` |
+| Cloudflare Workers AI | `https://api.cloudflare.com/client/v4/accounts/<account>/ai/v1/chat/completions` |
+| Custom | `<baseUrl>/chat/completions` (OpenAI-compatible; localhost HTTP is allowed) |
 
-Legacy `!` commands still work for compatibility.
+The catalog in `src/blood/models.blood` ports all 176 configured models from the TypeScript implementation: OpenCode Zen (34), OpenRouter (59), Vercel AI Gateway (43), Cloudflare AI Gateway (27), and Workers AI (13). Defaults: provider `opencode-zen`, model `deepseek-v4-flash-free`, thinking `low`, safety `moderate`.
 
-## Providers
+Environment variables:
 
-Magic Shell supports:
+| Variable | Use |
+| --- | --- |
+| `OPENCODE_ZEN_API_KEY` | OpenCode Zen |
+| `OPENROUTER_API_KEY` | OpenRouter |
+| `AI_GATEWAY_API_KEY` / `VERCEL_AI_GATEWAY_API_KEY` | Vercel AI Gateway |
+| `CLOUDFLARE_AI_GATEWAY_API_KEY` / `CF_AIG_TOKEN` | Cloudflare AI Gateway |
+| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_API_KEY` | Workers AI |
+| `CLOUDFLARE_ACCOUNT_ID` / `CF_ACCOUNT_ID` | Cloudflare account |
+| `CLOUDFLARE_AI_GATEWAY_ID` / `CF_AIG_GATEWAY_ID` | Cloudflare gateway (default `default`) |
 
-- OpenCode Zen
-- OpenRouter
-- Vercel AI Gateway
-- Cloudflare AI Gateway
-- Cloudflare Workers AI
-- Custom OpenAI-compatible endpoints like LM Studio and Ollama
+## Safety
 
-OpenCode Zen is the recommended default and includes free models. Get an API key at [opencode.ai/auth](https://opencode.ai/auth).
+`src/blood/safety.blood` ports the regex pattern tiers and policy from the TypeScript implementation:
 
-## Development
+- **Critical:** `rm -rf /` / `~` / `/*`, `--no-preserve-root`, disk overwrites, `mkfs.`, fork bombs, `chmod -R 777 /`, `curl|sh`, `wget|sh`
+- **High:** `rm -r/-f`, `sudo rm`, writes under `/etc`, recursive `chmod`/`chown`, `kill -9 -1`, `killall`, `pkill`, `shutdown`, `reboot`, stopping services
+- **Medium:** `sudo`, `rm`, `mv` to absolute paths, recursive `cp`, `chmod`/`chown`, package removals, force-push, hard reset, docker cleanup
+- **Low:** `git checkout`, `git stash`, package installs
+- **Blocked substrings** in `blockedCommands` are always critical.
 
-```bash
-bun install
-bun run dev
-bun run dev:tui
-bun run typecheck
-bun run build
-```
+Levels: `strict` flags any match; `moderate` flags high/critical; `relaxed` flags critical only. Non-critical patterns listed in `confirmedDangerousPatterns` are downgraded. Reason text and `#RRGGBB` severity colors match the original.
 
-No test framework is configured yet.
+## Config and history
 
----
+Stored in `~/.magic-shell/`:
 
-Built by [Austin Thesing](https://github.com/austin-thesing) · A [Design X Develop LLC](https://designxdevelop.com) project
+- `config.json` — provider, model, API key fallbacks, thinking/safety, theme, repo context, update flags, custom models
+- `history.json` — latest 100 TUI commands with inputs, outputs (truncated to 500 chars), and timestamps
+
+Existing TypeScript-era config files decode directly (empty-string API key fields, camelCase keys, unknown fields ignored). Invalid/stale model IDs fall back to the provider default and are written back.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `package.blood`, `package.lock`, `blood-lint.json` | Blood manifest, dependencies, grants, pinned lockfile, lint policy |
+| `src/blood/types.blood` | Shared enums/structs and JSON config types |
+| `src/blood/models.blood` | 176-model catalog and helpers |
+| `src/blood/safety.blood` | Regex safety analysis (`pkg/regex`) |
+| `src/blood/shell.blood` | Shell/platform/terminal detection and syntax hints |
+| `src/blood/repo_context.blood` | `package.json`, Makefile, Cargo, Python, Go, Docker, Git detection |
+| `src/blood/config.blood` | Config/history/custom-model persistence and API-key resolution |
+| `src/blood/keychain.blood` | macOS Keychain / Linux `secret-tool` helpers |
+| `src/blood/api.blood` | System prompt, command cleaning, provider HTTP clients, response parsing |
+| `src/blood/theme.blood` | 8 themes and 24-bit ANSI palettes |
+| `src/blood/update.blood` | Semantic-version check against the npm registry |
+| `src/blood/cli.blood` | `msh` flag dispatch, setup, execution, `main` |
+| `src/blood/tui.blood` | `mshell` full-screen TUI and headless tests |
+| `benchmarks/bench.py` | Reproducible Blood vs legacy Bun benchmark (startup and local end-to-end) |
+| `benchmarks/results.json` | Latest benchmark results shown on the dxd-2026 product page |
+| `legacy/` | Original TypeScript/Bun implementation, npm installer scripts, old CI/release workflows |
+
+All Blood files share the package namespace `magic_shell`; the TUI lives in `magic_shell_tui`.
+
+## Parity and remaining notes
+
+The remaining checklist from the Blood conversion is closed: cached 24-hour update checks, package-manager target resolution and automatic installs, live TUI theme recoloring, clipboard copy, and async TUI translation/execution with an animated spinner.
+
+- **TLS is Blood's pre-alpha, unaudited implementation.** HTTPS providers worked in local testing against macOS system roots, but it is not production-hardened.
+- **Keychain:** macOS uses `security` with a 3-second timeout; if the system keychain is unavailable, locked, or prompts, keys fall back to config automatically. Linux reads/deletes via `secret-tool` and falls back to config for writes (legacy `secret-tool` store needs stdin). Windows falls back to config. A failing keychain never hangs setup for more than 3 seconds.
+- **Update installs** follow the same layouts as the TypeScript updater: Bun global installs under `/install/global/node_modules/` update with `bun add -g` (keeping custom `BUN_INSTALL`), npm installs under `/node_modules/@austinthesing/magic-shell` update with `npm install -g --prefix`, pnpm and unknown/local builds (including this Blood checkout) require a manual update. The startup banner reads cached state only, so normal CLI startup stays fast; `--check-update` refreshes from the registry.
+- **TUI slash suggestions** are display-only; type the full command and press Enter. Legacy `!` aliases (`!help`, `!model`, `!dry`, …) run the matching slash action, and other `!cmd` text runs directly in the shell.
+- **Google Zen route** uses `https://opencode.ai/zen/v1/models/<model>:generateContent`; the legacy AI SDK construction appeared to duplicate the model path. No current catalog model uses this route.
+- **Docs** are no longer built from `website/` in this repository. They live in dxd-2026 at `/tools/magic-shell/docs/`; the model catalog generator there reads `legacy/src/lib/models.ts` until it is switched to the Blood catalog.
+- No API key prefixes or prompt contents are logged, even if `DEBUG_API=1` is set.
+
+## License
+
+MIT. Original TypeScript implementation and Blood port by [Austin Thesing](https://github.com/austin-thesing), a [Design X Develop LLC](https://designxdevelop.com) project.

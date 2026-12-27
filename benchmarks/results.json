@@ -1,0 +1,142 @@
+{
+  "generatedAt": "2026-12-27T16:21:04Z",
+  "platform": "Darwin 27.4.0 arm64",
+  "bloodVersion": "blood 0.0.24 (store vintage #e480e909)",
+  "bunVersion": "bun 1.4.5",
+  "iterations": {
+    "startup": 25,
+    "endToEnd": 15
+  },
+  "artifactBytes": {
+    "bloodCli": 2741616,
+    "legacyCliBundle": 1827634
+  },
+  "rows": [
+    {
+      "id": "version",
+      "group": "startup",
+      "label": "msh --version",
+      "old": {
+        "medianMs": 87.05,
+        "meanMs": 83.56,
+        "minMs": 42.6,
+        "p95Ms": 126.19
+      },
+      "new": {
+        "medianMs": 10.69,
+        "meanMs": 17.38,
+        "minMs": 4.49,
+        "p95Ms": 44.9
+      },
+      "speedup": 8.14
+    },
+    {
+      "id": "help",
+      "group": "startup",
+      "label": "msh --help",
+      "old": {
+        "medianMs": 86.87,
+        "meanMs": 87.71,
+        "minMs": 37.68,
+        "p95Ms": 137.58
+      },
+      "new": {
+        "medianMs": 8.64,
+        "meanMs": 11.52,
+        "minMs": 4.28,
+        "p95Ms": 18.6
+      },
+      "speedup": 10.05
+    },
+    {
+      "id": "themes",
+      "group": "startup",
+      "label": "msh --themes",
+      "old": {
+        "medianMs": 87.99,
+        "meanMs": 98.4,
+        "minMs": 51.54,
+        "p95Ms": 155.66
+      },
+      "new": {
+        "medianMs": 7.95,
+        "meanMs": 13.54,
+        "minMs": 3.57,
+        "p95Ms": 35.5
+      },
+      "speedup": 11.07
+    },
+    {
+      "id": "models",
+      "group": "startup",
+      "label": "msh --models (176 models)",
+      "old": {
+        "medianMs": 115.9,
+        "meanMs": 114.17,
+        "minMs": 55.06,
+        "p95Ms": 149.16
+      },
+      "new": {
+        "medianMs": 7.42,
+        "meanMs": 11.82,
+        "minMs": 4.29,
+        "p95Ms": 14.08
+      },
+      "speedup": 15.62
+    },
+    {
+      "id": "translate",
+      "group": "e2e",
+      "label": "msh \"list files\" (local model)",
+      "old": {
+        "medianMs": 134.01,
+        "meanMs": 170.08,
+        "minMs": 89.87,
+        "p95Ms": 286.1
+      },
+      "new": {
+        "medianMs": 21.82,
+        "meanMs": 26.66,
+        "minMs": 20.14,
+        "p95Ms": 45.12
+      },
+      "speedup": 6.14
+    },
+    {
+      "id": "dry-run",
+      "group": "e2e",
+      "label": "msh -n \"list files\" (safety analysis)",
+      "old": {
+        "medianMs": 103.17,
+        "meanMs": 107.17,
+        "minMs": 80.87,
+        "p95Ms": 133.87
+      },
+      "new": {
+        "medianMs": 20.46,
+        "meanMs": 23.2,
+        "minMs": 18.76,
+        "p95Ms": 27.9
+      },
+      "speedup": 5.04
+    },
+    {
+      "id": "execute",
+      "group": "e2e",
+      "label": "msh -x \"list files\" (translate + run)",
+      "old": {
+        "medianMs": 202.33,
+        "meanMs": 202.53,
+        "minMs": 130.31,
+        "p95Ms": 310.9
+      },
+      "new": {
+        "medianMs": 69.23,
+        "meanMs": 71.31,
+        "minMs": 43.47,
+        "p95Ms": 90.53
+      },
+      "speedup": 2.92
+    }
+  ]
+}

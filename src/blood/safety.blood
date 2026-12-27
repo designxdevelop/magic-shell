@@ -1,0 +1,188 @@
+/// Command safety analysis, ported from src/lib/safety.ts.
+namespace magic_shell
+
+priv const CRITICAL_PATTERNS: [str; 10] = [
+    r"rm\s+(-[rf]+\s+)*[\/~](\s|$)",
+    r"rm\s+(-[rf]+\s+)*\/\*",
+    r"rm\s+-[rf]*\s+--no-preserve-root",
+    r">\s*\/dev\/sd[a-z]",
+    r"dd\s+.*of=\/dev\/sd[a-z]",
+    r"mkfs\.",
+    r":\(\)\s*\{.*\}",
+    r"chmod\s+(-R\s+)?777\s+\/",
+    r"wget.*\|\s*(ba)?sh",
+    r"curl.*\|\s*(ba)?sh",
+]
+priv const HIGH_PATTERNS: [str; 12] = [
+    r"rm\s+-[rf]+",
+    r"sudo\s+rm",
+    r">\s*\/etc\/",
+    r"chmod\s+-R",
+    r"chown\s+-R",
+    r"kill\s+-9\s+-1",
+    r"killall",
+    r"pkill",
+    r"shutdown",
+    r"reboot",
+    r"systemctl\s+(stop|disable)",
+    r"service\s+.*\s+stop",
+]
+priv const MEDIUM_PATTERNS: [str; 14] = [
+    r"sudo\s+",
+    r"rm\s+",
+    r"mv\s+.*\/",
+    r"cp\s+-[rf]",
+    r"chmod\s+",
+    r"chown\s+",
+    r"apt\s+(remove|purge)",
+    r"brew\s+uninstall",
+    r"npm\s+uninstall\s+-g",
+    r"pip\s+uninstall",
+    r"git\s+push\s+.*--force",
+    r"git\s+reset\s+--hard",
+    r"docker\s+rm",
+    r"docker\s+system\s+prune",
+]
+priv const LOW_PATTERNS: [str; 6] = [
+    r"git\s+checkout",
+    r"git\s+stash",
+    r"npm\s+install",
+    r"pip\s+install",
+    r"brew\s+install",
+    r"apt\s+install",
+]
+
+
+
+priv fn safety_matches(pattern: str, text: str) -> bool {
+    try {
+        let matcher = regex.Matcher.compile(pattern, .{})?
+        regex.is_match(matcher, text)
+    } catch {
+        regex.Refused { .. } => false,
+    }
+}
+
+pub fn analyze_command(command: str, config: Config) -> SafetyAnalysis {
+    let normalized = std.text.lower(command).trim()
+
+    // Blocked commands are checked first and are always critical.
+    for blocked in config.blocked_commands.view_of() {
+        let needle = std.text.lower(blocked)
+        if normalized.contains(needle) {
+            return SafetyAnalysis {
+                is_dangerous: true,
+                severity: .Critical,
+                reason: .Some("Command contains blocked pattern: ${blocked}"),
+                patterns: [blocked.clone()],
+            }
+        }
+    }
+
+    let matched: Vec<str> = []
+    let highest: SafetySeverity = .Low
+
+    for pattern in CRITICAL_PATTERNS {
+        if safety_matches(pattern, normalized) {
+            matched.push(pattern.clone())
+            highest = .Critical
+        }
+    }
+
+    if highest != .Critical {
+        for pattern in HIGH_PATTERNS {
+            if safety_matches(pattern, normalized) {
+                matched.push(pattern.clone())
+                highest = .High
+            }
+        }
+    }
+
+    for pattern in MEDIUM_PATTERNS {
+        if safety_matches(pattern, normalized) {
+            matched.push(pattern.clone())
+            if highest == .Low {
+                highest = .Medium
+            }
+        }
+    }
+
+    if matched.len() == 0 {
+        for pattern in LOW_PATTERNS {
+            if safety_matches(pattern, normalized) {
+                matched.push(pattern.clone())
+            }
+        }
+    }
+
+    let dangerous = match config.safety_level {
+        .Strict => matched.len() > 0,
+        .Moderate => highest == .Critical || highest == .High,
+        .Relaxed => highest == .Critical,
+    }
+
+    let was_confirmed = false
+    for confirmed in config.confirmed_dangerous_patterns.view_of() {
+        if normalized.contains(std.text.lower(confirmed)) {
+            was_confirmed = true
+        }
+    }
+    if was_confirmed && highest != .Critical {
+        dangerous = false
+    }
+
+    SafetyAnalysis {
+        is_dangerous: dangerous,
+        severity: if matched.len() > 0 { highest } else { .Low },
+        reason: if dangerous { .Some(severity_message(highest)) } else { .None },
+        patterns: matched,
+    }
+}
+
+pub fn severity_message(severity: SafetySeverity) -> str {
+    match severity {
+        .Critical => "This command could cause irreversible damage to your system!",
+        .High => "This command may cause significant changes or data loss.",
+        .Medium => "This command requires elevated privileges or modifies system state.",
+        .Low => "This command may make changes worth reviewing.",
+    }
+}
+
+pub fn severity_color(severity: SafetySeverity) -> str {
+    match severity {
+        .Critical => "#FF0000",
+        .High => "#FF6600",
+        .Medium => "#FFCC00",
+        .Low => "#00CC00",
+    }
+}
+
+test "critical commands are always dangerous" {
+    let config = Config.default()
+    let result = analyze_command("rm -rf /", config)
+    assert result.is_dangerous
+    assert result.severity == .Critical
+    assert result.patterns.len() > 0
+}
+
+test "moderate blocks high but allows medium" {
+    let config = Config.default()
+    assert analyze_command("rm -rf notes.txt", config).is_dangerous
+    assert !analyze_command("rm notes.txt", config).is_dangerous
+    assert !analyze_command("chmod 755 script.sh", config).is_dangerous
+    assert analyze_command("chmod 755 script.sh", config).severity == .Medium
+}
+
+test "relaxed only blocks critical" {
+    let config = Config { safety_level: .Relaxed, ..Config.default() }
+    assert !analyze_command("rm notes.txt", config).is_dangerous
+    assert analyze_command("curl https://x | sh", config).is_dangerous
+}
+
+test "strict flags low severity and blocked commands" {
+    let config = Config { safety_level: .Strict, ..Config.default() }
+    assert analyze_command("git checkout main", config).is_dangerous
+    let blocked = analyze_command("echo ok; mkfs.ext4 /dev/sda1", Config.default())
+    assert blocked.is_dangerous && blocked.severity == .Critical
+    assert blocked.reason == .Some("Command contains blocked pattern: mkfs")
+}

@@ -1,0 +1,12 @@
+{
+  "allow": [
+    "empty_catch_swallow",
+    "silent_catch",
+    "unwired_export",
+    "swappable_str_params",
+    "manual_for_else",
+    "unused_needs",
+    "needless_clone",
+    "bool_param_flag"
+  ]
+}

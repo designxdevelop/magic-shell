@@ -1,0 +1,830 @@
+/// LLM provider client and command generation, ported from src/lib/api.ts.
+namespace magic_shell
+
+const ZEN_BASE_URL: str = "https://opencode.ai/zen/v1"
+const OPENROUTER_URL: str = "https://openrouter.ai/api/v1/chat/completions"
+const VERCEL_GATEWAY_URL: str = "https://ai-gateway.vercel.sh/v1"
+
+@derive(std.Json)
+priv struct ApiChatMessage {
+    role: str,
+    content: str,
+}
+
+@derive(std.Json)
+priv struct ApiReasoning {
+    effort: str,
+}
+
+@derive(std.Json)
+priv struct ApiChatRequest {
+    model: str,
+    messages: Vec<ApiChatMessage>,
+    max_tokens: u64,
+    @std.Json(omit_empty: true)
+    stream: Option<bool> = .None,
+    @std.Json(omit_empty: true)
+    temperature: Option<f64> = .None,
+    @std.Json(omit_empty: true)
+    reasoning: Option<ApiReasoning> = .None,
+    @std.Json(omit_empty: true)
+    reasoning_effort: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct ApiResponsesContent {
+    @std.Json(rename: "type")
+    kind: str,
+    text: str,
+}
+
+@derive(std.Json)
+priv struct ApiResponsesInput {
+    role: str,
+    content: Vec<ApiResponsesContent>,
+}
+
+@derive(std.Json)
+priv struct ApiResponsesRequest {
+    model: str,
+    instructions: str,
+    input: Vec<ApiResponsesInput>,
+    max_output_tokens: u64,
+    @std.Json(omit_empty: true)
+    temperature: Option<f64> = .None,
+    @std.Json(omit_empty: true)
+    reasoning: Option<ApiReasoning> = .None,
+}
+
+@derive(std.Json)
+priv struct ApiAnthropicThinking {
+    @std.Json(rename: "type")
+    kind: str,
+    @std.Json(omit_empty: true)
+    budget_tokens: Option<u64> = .None,
+}
+
+@derive(std.Json)
+priv struct ApiAnthropicOutputConfig {
+    effort: str,
+}
+
+@derive(std.Json)
+priv struct ApiAnthropicRequest {
+    model: str,
+    max_tokens: u64,
+    system: str,
+    messages: Vec<ApiChatMessage>,
+    @std.Json(omit_empty: true)
+    temperature: Option<f64> = .None,
+    @std.Json(omit_empty: true)
+    thinking: Option<ApiAnthropicThinking> = .None,
+    @std.Json(omit_empty: true)
+    output_config: Option<ApiAnthropicOutputConfig> = .None,
+}
+
+@derive(std.Json)
+priv struct ApiGooglePart {
+    text: str,
+}
+
+@derive(std.Json)
+priv struct ApiGoogleContent {
+    role: str,
+    parts: Vec<ApiGooglePart>,
+}
+
+@derive(std.Json)
+priv struct ApiGoogleSystem {
+    parts: Vec<ApiGooglePart>,
+}
+
+@derive(std.Json)
+priv struct ApiGoogleThinking {
+    thinkingLevel: str,
+}
+
+@derive(std.Json)
+priv struct ApiGoogleGeneration {
+    maxOutputTokens: u64,
+    @std.Json(omit_empty: true)
+    temperature: Option<f64> = .None,
+    @std.Json(omit_empty: true)
+    thinkingConfig: Option<ApiGoogleThinking> = .None,
+}
+
+@derive(std.Json)
+priv struct ApiGoogleRequest {
+    systemInstruction: ApiGoogleSystem,
+    contents: Vec<ApiGoogleContent>,
+    generationConfig: ApiGoogleGeneration,
+}
+
+// ---------------------------------------------------------------------------
+// Response parsing with the zero-allocation JSON cursor
+// ---------------------------------------------------------------------------
+
+priv fn cursor_str(c: std.json.Cursor) -> Option<str> {
+    try {
+        let text = c.as_str()?
+        .Some(text)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+priv fn cursor_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    c.opt_field(key) ?? .None
+}
+
+priv fn cursor_index(c: std.json.Cursor, index: u64) -> Option<std.json.Cursor> {
+    try {
+        .Some(c.index(index)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+priv fn cursor_str_field(c: std.json.Cursor, key: str) -> Option<str> {
+    if cursor_field(c, key) is .Some(field) {
+        return cursor_str(field)
+    }
+    .None
+}
+
+/// Collect `.text` from either a string or an array of content parts.
+priv fn cursor_text_content(c: std.json.Cursor) -> Option<str> {
+    if cursor_str(c) is .Some(text) {
+        return .Some(text)
+    }
+    let out: Vec<str> = []
+    let cur = c
+    while true {
+        let next = try { cur.next_elem()? } catch { std.json.Bad { .. } => { break } }
+        if next is .None { break }
+        if next is .Some(elem) {
+            if cursor_str_field(elem, "text") is .Some(part) {
+                out.push(part)
+            }
+        }
+    }
+    if out.len() == 0 { .None } else { .Some(std.text.join(out, "")) }
+}
+
+priv fn extract_compat_text(body: str) -> Option<str> {
+    let root = std.json.Cursor.new(body)
+    if cursor_field(root, "choices") is .Some(choices) {
+        if cursor_index(choices, 0) is .Some(first) {
+            if cursor_field(first, "message") is .Some(message) {
+                if cursor_field(message, "content") is .Some(content) {
+                    if cursor_text_content(content) is .Some(text) { return .Some(text) }
+                }
+            }
+        }
+    }
+    if cursor_field(root, "result") is .Some(result) {
+        if cursor_field(result, "choices") is .Some(choices) {
+            if cursor_index(choices, 0) is .Some(first) {
+                if cursor_field(first, "message") is .Some(message) {
+                    if cursor_field(message, "content") is .Some(content) {
+                        return cursor_text_content(content)
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn extract_responses_text(body: str) -> Option<str> {
+    let root = std.json.Cursor.new(body)
+    let out: Vec<str> = []
+    if cursor_field(root, "output") is .Some(output) {
+        let items = output
+        while true {
+            let next = try { items.next_elem()? } catch { std.json.Bad { .. } => { break } }
+            if next is .None { break }
+            if next is .Some(item) {
+                if cursor_field(item, "content") is .Some(content) {
+                    let parts = content
+                    while true {
+                        let p = try { parts.next_elem()? } catch { std.json.Bad { .. } => { break } }
+                        if p is .None { break }
+                        if p is .Some(part) {
+                            if cursor_str_field(part, "text") is .Some(text) {
+                                out.push(text)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.len() > 0 { return .Some(std.text.join(out, "")) }
+    cursor_str_field(root, "output_text")
+}
+
+priv fn extract_anthropic_text(body: str) -> Option<str> {
+    let root = std.json.Cursor.new(body)
+    let out: Vec<str> = []
+    if cursor_field(root, "content") is .Some(content) {
+        if cursor_str(content) is .Some(text) { return .Some(text) }
+        let blocks = content
+        while true {
+            let next = try { blocks.next_elem()? } catch { std.json.Bad { .. } => { break } }
+            if next is .None { break }
+            if next is .Some(block) {
+                if cursor_str_field(block, "text") is .Some(text) {
+                    out.push(text)
+                }
+            }
+        }
+    }
+    if out.len() == 0 { .None } else { .Some(std.text.join(out, "")) }
+}
+
+priv fn extract_google_text(body: str) -> Option<str> {
+    let root = std.json.Cursor.new(body)
+    let out: Vec<str> = []
+    if cursor_field(root, "candidates") is .Some(candidates) {
+        let cands = candidates
+        while true {
+            let next = try { cands.next_elem()? } catch { std.json.Bad { .. } => { break } }
+            if next is .None { break }
+            if next is .Some(candidate) {
+                if cursor_field(candidate, "content") is .Some(content) {
+                    if cursor_field(content, "parts") is .Some(parts) {
+                        let iter = parts
+                        while true {
+                            let p = try { iter.next_elem()? } catch { std.json.Bad { .. } => { break } }
+                            if p is .None { break }
+                            if p is .Some(part) {
+                                if cursor_str_field(part, "text") is .Some(text) {
+                                    out.push(text)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.len() == 0 { .None } else { .Some(std.text.join(out, "")) }
+}
+
+priv fn body_error_message(body: str) -> Option<str> {
+    let root = std.json.Cursor.new(body)
+    if cursor_field(root, "error") is .Some(err) {
+        if cursor_str(err) is .Some(text) {
+            if text.len() > 0 { return .Some(text) }
+        }
+        if cursor_str_field(err, "message") is .Some(message) {
+            if message.len() > 0 { return .Some(message) }
+        }
+    }
+    if cursor_field(root, "errors") is .Some(errors) {
+        if cursor_index(errors, 0) is .Some(first) {
+            if cursor_str_field(first, "message") is .Some(message) {
+                if message.len() > 0 { return .Some(message) }
+            }
+        }
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helper
+// ---------------------------------------------------------------------------
+
+priv fn post_json(url: str, headers: Vec<(str, str)>, body: str) -> str needs { http.Client } fails { Failure } {
+    let req = http.ClientRequest.post(url)
+        .with_timeout(http.ClientTimeout { total_ms: 60_000 })
+        .with_json_body(body)
+    let req = try { req.with_header("Content-Type", "application/json")? } catch { _ => fail Failure { message: "Invalid request header" } }
+    for header in headers.view_of() {
+        req = try { req.with_header(header.0, header.1)? } catch { _ => fail Failure { message: "Invalid request header" } }
+    }
+    let resp = http.Client.execute(req) catch { _ => fail Failure { message: "Request failed: could not reach $url" } }
+    let status = resp.status
+    let text = resp.text() catch { _ => fail Failure { message: "Request failed: could not read response" } }
+    if status < 200 || status >= 300 {
+        let message = body_error_message(text) ?? "API request failed: $status"
+        fail Failure { message }
+    }
+    text
+}
+
+// ---------------------------------------------------------------------------
+// Prompt construction
+// ---------------------------------------------------------------------------
+
+pub fn supports_thinking_control(model_id: str) -> bool {
+    model_id.contains("thinking")
+        || model_id.contains("gpt-5")
+        || model_id.contains("gpt-6")
+        || model_id.contains("claude-")
+        || model_id.contains("gemini-")
+}
+
+pub fn should_omit_temperature(model_id: str, level: ThinkingLevel) -> bool {
+    if model_id.contains("claude-") {
+        if model_id.contains("opus-5-6") || model_id.contains("opus-5.6")
+            || model_id.contains("opus-5-5") || model_id.contains("opus-5.5")
+            || model_id.contains("sonnet-5-6") || model_id.contains("sonnet-5.6")
+            || model_id.contains("sonnet-5-5") || model_id.contains("sonnet-5.5")
+            || model_id.contains("haiku-5-5") || model_id.contains("haiku-5.5")
+            || model_id.contains("fable-5-2") || model_id.contains("fable-5.2") {
+            return true
+        }
+    }
+    if model_id.contains("gpt-5") || model_id.contains("gpt-6") {
+        return true
+    }
+    level != .Off && model_id.starts_with("claude-")
+}
+
+priv fn is_effort_claude(model_id: str) -> bool {
+    let IDS: [str; 6] = [
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-fable-5-2",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+    ]
+    for id in IDS {
+        if model_id == id { return true }
+    }
+    false
+}
+
+priv fn format_history(history: Vec<HistoryEntry>) -> str {
+    if history.len() == 0 { return "No previous commands." }
+    let start = if history.len() > 5 { history.len() - 5 } else { 0 }
+    let recent = history.slice(start, history.len())
+    let lines: Vec<str> = []
+    let index: u64 = 1
+    for entry in recent {
+        let block = "${index}. $$ ${entry.command}"
+        let output_lines = entry.output.trim().split("\n")
+        let take = if output_lines.len() > 2 { 2 } else { output_lines.len() }
+        for j in 0..take {
+            let raw = output_lines[j].trim()
+            let cut = raw.floor_char_boundary(if raw.len() > 80 { 80 } else { raw.len() })
+            let snippet = raw[0..cut]
+            block.push("\n   ")
+            block.push(snippet)
+        }
+        lines.push(block)
+        index += 1
+    }
+    std.text.join(lines, "\n")
+}
+
+pub fn build_system_prompt(cwd: str, history: Vec<HistoryEntry>, shell_info: ShellInfo, repo_context_enabled: bool) -> str needs { std.sys.Fs } {
+    let paths = platform_paths(shell_info.platform)
+    let hints = shell_syntax_hints(shell_info.shell)
+    let lines: Vec<str> = []
+    lines.push("You are a shell command translator. Convert the user's natural language request into a shell command.")
+    lines.push("")
+    lines.push("Current environment:")
+    lines.push("- Platform: ${platform_name(shell_info)}")
+    lines.push("- Shell: ${shell_info.shell.label()} (${shell_info.shell_path})")
+    lines.push("- Working directory: $cwd")
+    lines.push("- Home directory: ${shell_info.home_dir}")
+    if shell_info.terminal_emulator is .Some(term) {
+        lines.push("- Terminal: $term")
+    }
+    if repo_context_enabled {
+        if detect_repo_context(cwd) is .Some(ctx) {
+            lines.push("")
+            lines.push("Project context:")
+            lines.push(format_repo_context(ctx))
+        }
+    }
+    lines.push("")
+    lines.push(hints)
+    lines.push("")
+    lines.push("Recent command history:")
+    lines.push(format_history(history))
+    lines.push("")
+    lines.push("Rules:")
+    lines.push("- Output ONLY the shell command, nothing else")
+    lines.push("- No explanations, no markdown, no backticks, no code blocks")
+    lines.push("- Use the correct syntax for the detected shell (${shell_info.shell.label()})")
+    lines.push("- If the request is unclear, make a reasonable assumption")
+    lines.push("- Prefer simple, common commands over complex one-liners")
+    if repo_context_enabled {
+        lines.push("- Use project-specific commands when relevant (e.g., use the detected package manager and available scripts)")
+    }
+    lines.push("- Use the command history for context (e.g., \"do that again\", \"undo\", \"delete the file I just created\")")
+    lines.push("- If the user asks something that can't be done with a shell command, output a command that prints a helpful message")
+    lines.push("- For file operations, prefer safer alternatives when possible")
+    lines.push("- Always quote paths that might contain spaces")
+    lines.push("- Use ${paths.home_placeholder} for home directory references")
+    lines.push("- Use ${paths.null_device} for discarding output")
+    std.text.join(lines, "\n")
+}
+
+pub fn clean_command(command: str) -> str {
+    let raw_lines = command.split("\n")
+    let lines: Vec<str> = []
+    for i in 0..raw_lines.len() {
+        let trimmed = raw_lines[i].trim()
+        if trimmed.starts_with("```") { continue }
+        if trimmed.ends_with("```") { continue }
+        lines.push(trimmed.clone())
+    }
+
+    let chosen = ""
+    let found = false
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if line.len() == 0 { continue }
+        if line.starts_with("#") || line.starts_with("//") { continue }
+        let lower = std.text.lower(line)
+        if lower.starts_with("this") || lower.starts_with("the") { continue }
+        chosen = line.clone()
+        found = true
+        break
+    }
+    if !found {
+        for i in 0..lines.len() {
+            if lines[i].len() > 0 {
+                chosen = lines[i].clone()
+                break
+            }
+        }
+    }
+
+    let lower = std.text.lower(chosen)
+    let PREFIXES: [str; 5] = ["command:", "shell:", "bash:", "zsh:", "sh:"]
+    for prefix in PREFIXES {
+        if lower.starts_with(prefix) {
+            chosen = chosen[prefix.len()..].trim_start().clone()
+            break
+        }
+    }
+
+    // Strip inline wrapping backticks.
+    while chosen.starts_with("`") && chosen.len() > 0 {
+        chosen = chosen[1..].clone()
+    }
+    while chosen.ends_with("`") && chosen.len() > 0 {
+        chosen = chosen[0..chosen.len() - 1].clone()
+    }
+    chosen.trim().clone()
+}
+
+// ---------------------------------------------------------------------------
+// Provider calls
+// ---------------------------------------------------------------------------
+
+priv fn chat_messages(system_prompt: str, user_input: str) -> Vec<ApiChatMessage> {
+    [
+        ApiChatMessage { role: "system", content: system_prompt.clone() },
+        ApiChatMessage { role: "user", content: user_input.clone() },
+    ]
+}
+
+priv fn call_openrouter(api_key: str, model_id: str, system_prompt: str, user_input: str, level: ThinkingLevel) -> str needs { http.Client } fails { Failure } {
+    let temperature: Option<f64> = if should_omit_temperature(model_id, level) { .None } else { .Some(0.1) }
+    let reasoning: Option<ApiReasoning> = if level != .Off && supports_thinking_control(model_id) {
+        .Some(ApiReasoning { effort: level.label().clone() })
+    } else {
+        .None
+    }
+    let body = ApiChatRequest {
+        model: model_id.clone(),
+        messages: chat_messages(system_prompt, user_input),
+        max_tokens: 500,
+        temperature,
+        reasoning,
+    }
+    let headers: Vec<(str, str)> = [
+        ("Authorization", "Bearer $api_key"),
+        ("HTTP-Referer", "https://github.com/magic-shell"),
+        ("X-Title", "magic-shell"),
+    ]
+    let response = post_json(OPENROUTER_URL, headers, std.json.encode(body))?
+    match extract_compat_text(response) {
+        .Some(text) => text,
+        .None => {
+            let message = body_error_message(response) ?? "Model returned an empty command. Try another model or rephrase your request."
+            fail Failure { message }
+        },
+    }
+}
+
+priv fn trim_trailing_slash(base: str) -> str {
+    if base.len() > 0 && base.ends_with("/") {
+        base[0..base.len() - 1].clone()
+    } else {
+        base.clone()
+    }
+}
+
+priv fn call_compat(
+    base_url: str,
+    api_key: str,
+    model_id: str,
+    system_prompt: str,
+    user_input: str,
+    level: ThinkingLevel,
+    extra_headers: Vec<(str, str)>,
+    include_bearer: bool,
+) -> str needs { http.Client } fails { Failure } {
+    let temperature: Option<f64> = if should_omit_temperature(model_id, level) { .None } else { .Some(0.1) }
+    let effort: Option<str> = if level != .Off && supports_thinking_control(model_id) {
+        .Some(level.label().clone())
+    } else {
+        .None
+    }
+    let body = ApiChatRequest {
+        model: model_id.clone(),
+        messages: chat_messages(system_prompt, user_input),
+        max_tokens: 500,
+        stream: .Some(false),
+        temperature,
+        reasoning_effort: effort,
+    }
+    let headers: Vec<(str, str)> = []
+    if include_bearer {
+        headers.push(("Authorization", "Bearer $api_key"))
+    }
+    for header in extra_headers {
+        headers.push((header.0.clone(), header.1.clone()))
+    }
+    let url = "${trim_trailing_slash(base_url)}/chat/completions"
+    let response = post_json(url, headers, std.json.encode(body))?
+    match extract_compat_text(response) {
+        .Some(text) => text,
+        .None => {
+            let message = body_error_message(response) ?? "Model returned an empty command. Try another model or rephrase your request."
+            fail Failure { message }
+        },
+    }
+}
+
+priv fn call_responses(api_key: str, model_id: str, system_prompt: str, user_input: str, level: ThinkingLevel) -> str needs { http.Client } fails { Failure } {
+    let temperature: Option<f64> = if should_omit_temperature(model_id, level) { .None } else { .Some(0.1) }
+    let reasoning: Option<ApiReasoning> = if level != .Off && supports_thinking_control(model_id) {
+        .Some(ApiReasoning { effort: level.label().clone() })
+    } else {
+        .None
+    }
+    let input: Vec<ApiResponsesInput> = [
+        ApiResponsesInput {
+            role: "user",
+            content: [ApiResponsesContent { kind: "input_text", text: user_input.clone() }],
+        },
+    ]
+    let body = ApiResponsesRequest {
+        model: model_id.clone(),
+        instructions: system_prompt.clone(),
+        input,
+        max_output_tokens: 500,
+        temperature,
+        reasoning,
+    }
+    let headers: Vec<(str, str)> = [("Authorization", "Bearer $api_key")]
+    let response = post_json("${ZEN_BASE_URL}/responses", headers, std.json.encode(body))?
+    match extract_responses_text(response) {
+        .Some(text) => text,
+        .None => {
+            let message = body_error_message(response) ?? "Model returned an empty command. Try another model or rephrase your request."
+            fail Failure { message }
+        },
+    }
+}
+
+priv fn thinking_budget(level: ThinkingLevel) -> u64 {
+    match level {
+        .Low => 1024,
+        .Medium => 4096,
+        .High => 8192,
+        .Off => 0,
+    }
+}
+
+priv fn call_anthropic(api_key: str, model_id: str, system_prompt: str, user_input: str, level: ThinkingLevel) -> str needs { http.Client } fails { Failure } {
+    let effort_model = is_effort_claude(model_id)
+    let max_tokens: u64 = 500
+    let thinking: Option<ApiAnthropicThinking> = .None
+    let output_config: Option<ApiAnthropicOutputConfig> = .None
+    let temperature: Option<f64> = .None
+
+    if effort_model {
+        let effort = match level {
+            .Off => "low",
+            .Low => "low",
+            .Medium => "medium",
+            .High => "high",
+        }
+        output_config = .Some(ApiAnthropicOutputConfig { effort: effort.clone() })
+    } else if level != .Off && model_id.starts_with("claude-") {
+        let budget = thinking_budget(level)
+        max_tokens = 500 + budget
+        thinking = .Some(ApiAnthropicThinking { kind: "enabled", budget_tokens: .Some(budget) })
+    } else if !should_omit_temperature(model_id, level) {
+        temperature = .Some(0.1)
+    }
+
+    let body = ApiAnthropicRequest {
+        model: model_id.clone(),
+        max_tokens,
+        system: system_prompt.clone(),
+        messages: [ApiChatMessage { role: "user", content: user_input.clone() }],
+        temperature,
+        thinking,
+        output_config,
+    }
+    let headers: Vec<(str, str)> = [
+        ("x-api-key", api_key.clone()),
+        ("anthropic-version", "2023-06-01"),
+    ]
+    let response = post_json("${ZEN_BASE_URL}/messages", headers, std.json.encode(body))?
+    match extract_anthropic_text(response) {
+        .Some(text) => text,
+        .None => {
+            let message = body_error_message(response) ?? "Model returned an empty command. Try another model or rephrase your request."
+            fail Failure { message }
+        },
+    }
+}
+
+priv fn call_google(api_key: str, model_id: str, system_prompt: str, user_input: str, level: ThinkingLevel) -> str needs { http.Client } fails { Failure } {
+    let temperature: Option<f64> = if should_omit_temperature(model_id, level) { .None } else { .Some(0.1) }
+    let thinking: Option<ApiGoogleThinking> = if level != .Off {
+        .Some(ApiGoogleThinking { thinkingLevel: level.label().clone() })
+    } else {
+        .None
+    }
+    let body = ApiGoogleRequest {
+        systemInstruction: ApiGoogleSystem { parts: [ApiGooglePart { text: system_prompt.clone() }] },
+        contents: [ApiGoogleContent { role: "user", parts: [ApiGooglePart { text: user_input.clone() }] }],
+        generationConfig: ApiGoogleGeneration {
+            maxOutputTokens: 500,
+            temperature,
+            thinkingConfig: thinking,
+        },
+    }
+    let headers: Vec<(str, str)> = [("x-goog-api-key", api_key.clone())]
+    let url = "${ZEN_BASE_URL}/models/${model_id}:generateContent"
+    let response = post_json(url, headers, std.json.encode(body))?
+    match extract_google_text(response) {
+        .Some(text) => text,
+        .None => {
+            let message = body_error_message(response) ?? "Model returned an empty command. Try another model or rephrase your request."
+            fail Failure { message }
+        },
+    }
+}
+
+priv fn cloudflare_account_id(config: Config) -> str needs { std.sys.Env } {
+    if config.cloudflare_account_id.len() > 0 { return config.cloudflare_account_id.clone() }
+    if env_non_empty("CLOUDFLARE_ACCOUNT_ID") is .Some(v) { return v }
+    env_non_empty("CF_ACCOUNT_ID") ?? ""
+}
+
+priv fn cloudflare_gateway_id(config: Config) -> str needs { std.sys.Env } {
+    if config.cloudflare_ai_gateway_id.len() > 0 { return config.cloudflare_ai_gateway_id.clone() }
+    if env_non_empty("CLOUDFLARE_AI_GATEWAY_ID") is .Some(v) { return v }
+    env_non_empty("CF_AIG_GATEWAY_ID") ?? "default"
+}
+
+pub fn cloudflare_settings(config: Config) -> (str, str) needs { std.sys.Env } {
+    (cloudflare_account_id(config), cloudflare_gateway_id(config))
+}
+
+pub fn prepare_system_prompt(cwd: str, history: Vec<HistoryEntry>, repo_context_enabled: bool) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
+    let shell_info = detect_shell()
+    build_system_prompt(cwd, history, shell_info, repo_context_enabled)
+}
+
+/// Sends one already-prepared request. Needs only the shareable HTTP client so a TUI worker task
+/// can call it without touching non-shareable environment services.
+pub fn translate_prepared(
+    api_key: str,
+    model: Model,
+    custom: Option<CustomModel>,
+    custom_api_key: str,
+    system_prompt: str,
+    user_input: str,
+    cf_account: str,
+    cf_gateway: str,
+    config: Config,
+) -> str needs { http.Client } fails { Failure } {
+    let level = config.thinking_level
+
+    let raw = if custom is .Some(entry) {
+        let effective_key = if custom_api_key.len() > 0 { custom_api_key } else { "not-needed" }
+        call_compat(entry.base_url, effective_key, entry.model_id, system_prompt, user_input, .Off, [], true)?
+    } else {
+        match model.provider {
+            .Openrouter => call_openrouter(api_key, model.id, system_prompt, user_input, level)?,
+            .OpencodeZen => {
+                let api_type = model.zen_api_type ?? fail Failure { message: "OpenCode Zen model ${model.id} is missing API routing metadata." }
+                match api_type {
+                    .OpenaiResponses => call_responses(api_key, model.id, system_prompt, user_input, level)?,
+                    .Anthropic => call_anthropic(api_key, model.id, system_prompt, user_input, level)?,
+                    .OpenaiCompatible => call_compat(ZEN_BASE_URL, api_key, model.id, system_prompt, user_input, level, [], true)?,
+                    .Google => call_google(api_key, model.id, system_prompt, user_input, level)?,
+                }
+            },
+            .VercelAiGateway => call_compat(VERCEL_GATEWAY_URL, api_key, model.id, system_prompt, user_input, level, [], true)?,
+            .CloudflareAiGateway => {
+                if cf_account.len() == 0 {
+                    fail Failure { message: "Cloudflare account ID is required. Set cloudflareAccountId in config or CLOUDFLARE_ACCOUNT_ID." }
+                }
+                let base = "https://gateway.ai.cloudflare.com/v1/${cf_account}/${cf_gateway}/compat"
+                let headers: Vec<(str, str)> = [("cf-aig-authorization", "Bearer $api_key")]
+                call_compat(base, api_key, model.id, system_prompt, user_input, level, headers, false)?
+            },
+            .WorkersAi => {
+                if cf_account.len() == 0 {
+                    fail Failure { message: "Cloudflare account ID is required. Set cloudflareAccountId in config or CLOUDFLARE_ACCOUNT_ID." }
+                }
+                let base = "https://api.cloudflare.com/client/v4/accounts/${cf_account}/ai/v1"
+                call_compat(base, api_key, model.id, system_prompt, user_input, level, [], true)?
+            },
+            .Custom => fail Failure { message: "Custom model metadata is missing." },
+        }
+    }
+
+    let cleaned = clean_command(raw)
+    if cleaned.len() == 0 {
+        fail Failure { message: "Model returned an empty command. Try another model or rephrase your request." }
+    }
+    cleaned
+}
+
+pub fn translate_to_command(
+    api_key: str,
+    model: Model,
+    custom: Option<CustomModel>,
+    user_input: str,
+    cwd: str,
+    history: Vec<HistoryEntry>,
+    repo_context_enabled: bool,
+    config: Config,
+) -> str needs { http.Client, std.sys.Env, std.sys.Process, std.sys.Fs } fails { Failure } {
+    let system_prompt = prepare_system_prompt(cwd, history, repo_context_enabled)
+    let custom_api_key = match custom {
+        .Some(entry) => get_custom_model_api_key(entry),
+        .None => "".clone(),
+    }
+    let cf_account = cloudflare_account_id(config)
+    let cf_gateway = cloudflare_gateway_id(config)
+    translate_prepared(api_key, model, custom, custom_api_key, system_prompt, user_input, cf_account, cf_gateway, config)?
+}
+
+test "clean_command strips fences, prefixes and explanations" {
+    assert clean_command("```bash\nls -la\n```") == "ls -la"
+    assert clean_command("`echo hi`") == "echo hi"
+    assert clean_command("Command: git status") == "git status"
+    assert clean_command("This lists files\nls") == "ls"
+    assert clean_command("# comment\ngit diff") == "git diff"
+}
+
+test "temperature and thinking helpers follow provider rules" {
+    assert should_omit_temperature("gpt-6.3-astra", .Off)
+    assert should_omit_temperature("claude-opus-5-6", .Off)
+    assert should_omit_temperature("claude-sonnet-5", .High)
+    assert !should_omit_temperature("claude-sonnet-5", .Off)
+    assert supports_thinking_control("deepseek/deepseek-v4.1-flash-1214") == false
+    assert supports_thinking_control("openai/gpt-6.3-astra")
+}
+
+test "compat responses parse choices and errors" {
+    let body = r#"{"choices":[{"message":{"role":"assistant","content":"ls -la"}}]}"#
+    assert extract_compat_text(body) == .Some("ls -la")
+    let parts = r#"{"choices":[{"message":{"content":[{"type":"text","text":"git "},{"type":"text","text":"status"}]}}]}"#
+    assert extract_compat_text(parts) == .Some("git status")
+    let err = r#"{"error":{"message":"bad key"}}"#
+    assert body_error_message(err) == .Some("bad key")
+}
+
+test "anthropic, responses and google responses parse" {
+    let anthropic = r#"{"content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"pwd"}]}"#
+    assert extract_anthropic_text(anthropic) == .Some("pwd")
+    let responses = r#"{"output":[{"type":"message","content":[{"type":"output_text","text":"df -h"}]}]}"#
+    assert extract_responses_text(responses) == .Some("df -h")
+    let google = r#"{"candidates":[{"content":{"parts":[{"text":"whoami"}]}}]}"#
+    assert extract_google_text(google) == .Some("whoami")
+}
+
+test "translate calls a stubbed OpenCode Zen endpoint" {
+    provide { http.Client.Stub(.empty()), std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.set("SHELL", "/bin/zsh")
+        http.ClientStubCtrl.on_post("/zen/v1/chat/completions", 200, r#"{"choices":[{"message":{"content":"ls -la"}}]}"#)
+        let model = match configured_model(.OpencodeZen, "deepseek-v4-flash-free") {
+            .Some(m) => m,
+            .None => return,
+        }
+        let config = Config.default()
+        let result = translate_to_command("test-key", model, .None, "list files", "/tmp", [], false, config)?
+        assert result == "ls -la"
+    }
+}

@@ -1,0 +1,152 @@
+/// System keychain access, ported from src/lib/keychain.ts.
+namespace magic_shell
+
+const KEYCHAIN_SERVICE: str = "magic-shell"
+
+pub fn provider_keychain_key(provider: Provider) -> str {
+    match provider {
+        .Openrouter => "openrouter-api-key",
+        .OpencodeZen => "opencode-zen-api-key",
+        .VercelAiGateway => "vercel-ai-gateway-api-key",
+        .CloudflareAiGateway => "cloudflare-ai-gateway-api-key",
+        .WorkersAi => "workers-ai-api-key",
+        .Custom => "custom-api-key",
+    }
+}
+
+pub fn custom_model_keychain_key(id: str) -> str {
+    "customModel:$id:apiKey"
+}
+
+priv fn keychain_cmd() -> str {
+    match detect_platform() {
+        .Macos => "security",
+        .Linux => "secret-tool",
+        .Windows => "cmdkey",
+        .Unknown => "",
+    }
+}
+
+pub fn keychain_available() -> bool needs { std.sys.Process } {
+    if keychain_cmd().len() == 0 { return false }
+    if detect_platform() == .Windows { return true }
+    let cmd = std.sys.command("which")
+    std.sys.arg(mut cmd, keychain_cmd())
+    std.sys.timeout(mut cmd, 3_000_000_000)
+            let out = std.sys.Process.run_status(cmd) ?? { return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+pub fn keychain_get(key: str) -> Option<str> needs { std.sys.Process } {
+    match detect_platform() {
+        .Macos => {
+            let cmd = std.sys.command("security")
+            std.sys.arg(mut cmd, "find-generic-password")
+            std.sys.arg(mut cmd, "-s")
+            std.sys.arg(mut cmd, KEYCHAIN_SERVICE)
+            std.sys.arg(mut cmd, "-a")
+            std.sys.arg(mut cmd, key)
+            std.sys.arg(mut cmd, "-w")
+            std.sys.timeout(mut cmd, 3_000_000_000)
+            let out = std.sys.Process.run_status(cmd) ?? { return .None }
+            let ok = match out.status {
+                .Code { code } => code == 0,
+                _ => false,
+            }
+            if !ok { return .None }
+            let text = out.stdout.trim()
+            if text.len() == 0 { .None } else { .Some(text.clone()) }
+        },
+        .Linux => {
+            let cmd = std.sys.command("secret-tool")
+            std.sys.arg(mut cmd, "lookup")
+            std.sys.arg(mut cmd, "service")
+            std.sys.arg(mut cmd, KEYCHAIN_SERVICE)
+            std.sys.arg(mut cmd, "account")
+            std.sys.arg(mut cmd, key)
+            std.sys.timeout(mut cmd, 3_000_000_000)
+            let out = std.sys.Process.run_status(cmd) ?? { return .None }
+            let ok = match out.status {
+                .Code { code } => code == 0,
+                _ => false,
+            }
+            if !ok { return .None }
+            let text = out.stdout.trim()
+            if text.len() == 0 { .None } else { .Some(text.clone()) }
+        },
+        _ => .None,
+    }
+}
+
+pub fn keychain_set(key: str, value: str) -> bool needs { std.sys.Process } {
+    match detect_platform() {
+        .Macos => {
+            // Replace any existing item, then store the new value.
+            let del = std.sys.command("security")
+            std.sys.arg(mut del, "delete-generic-password")
+            std.sys.arg(mut del, "-s")
+            std.sys.arg(mut del, KEYCHAIN_SERVICE)
+            std.sys.arg(mut del, "-a")
+            std.sys.arg(mut del, key)
+            std.sys.timeout(mut del, 3_000_000_000)
+            let _ = try { let _ = std.sys.Process.run_status(del)? } catch { std.sys.IoError { .. } => () }
+
+            let cmd = std.sys.command("security")
+            std.sys.arg(mut cmd, "add-generic-password")
+            std.sys.arg(mut cmd, "-s")
+            std.sys.arg(mut cmd, KEYCHAIN_SERVICE)
+            std.sys.arg(mut cmd, "-a")
+            std.sys.arg(mut cmd, key)
+            std.sys.arg(mut cmd, "-w")
+            std.sys.arg(mut cmd, value)
+            std.sys.timeout(mut cmd, 3_000_000_000)
+            let out = std.sys.Process.run_status(cmd) ?? { return false }
+            match out.status {
+                .Code { code } => code == 0,
+                _ => false,
+            }
+        },
+        // Linux/Windows fall back to the config file when the OS helper needs stdin.
+        _ => false,
+    }
+}
+
+pub fn keychain_delete(key: str) -> bool needs { std.sys.Process } {
+    let cmd = match detect_platform() {
+        .Macos => {
+            let c = std.sys.command("security")
+            std.sys.arg(mut c, "delete-generic-password")
+            std.sys.arg(mut c, "-s")
+            std.sys.arg(mut c, KEYCHAIN_SERVICE)
+            std.sys.arg(mut c, "-a")
+            std.sys.arg(mut c, key)
+            c
+        },
+        .Linux => {
+            let c = std.sys.command("secret-tool")
+            std.sys.arg(mut c, "clear")
+            std.sys.arg(mut c, "service")
+            std.sys.arg(mut c, KEYCHAIN_SERVICE)
+            std.sys.arg(mut c, "account")
+            std.sys.arg(mut c, key)
+            c
+        },
+        _ => return false,
+    }
+    std.sys.timeout(mut cmd, 3_000_000_000)
+    let out = std.sys.Process.run_status(cmd) ?? { return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+test "keychain account names match the TypeScript port" {
+    assert provider_keychain_key(.OpencodeZen) == "opencode-zen-api-key"
+    assert provider_keychain_key(.Openrouter) == "openrouter-api-key"
+    assert provider_keychain_key(.Custom) == "custom-api-key"
+    assert custom_model_keychain_key("local") == "customModel:local:apiKey"
+}

@@ -25,6 +25,9 @@ jobs:
           sh install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      - name: Install pinned toolchain
+        run: blood toolchain install 0.0.24
+
       - name: Fetch packages
         run: blood pkg fetch --frozen
 

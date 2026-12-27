@@ -1,6 +1,7 @@
 Package {
     name: "magic-shell"
     version: "1.2.9"
+    toolchain: "0.0.24"
     entry: "magic_shell.main"
     ffi: Ffi {}
     deps: [

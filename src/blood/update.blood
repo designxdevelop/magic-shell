@@ -1,9 +1,11 @@
-/// Update checking, caching and package-manager installation, ported from legacy/src/lib/update-checker.ts.
+/// Native source update checking, caching and automatic rebuilds.
+///
+/// The native Blood build is installed from source, so updates pull the
+/// repository, rebuild with Blood and reinstall into the same prefix.
 namespace magic_shell
 
-pub const APP_VERSION: str = "1.2.9"
-const UPDATE_REGISTRY_URL: str = "https://registry.npmjs.org/@austinthesing/magic-shell/latest"
-const UPDATE_PACKAGE_NAME: str = "@austinthesing/magic-shell"
+const UPDATE_VERSION_URL: str = "https://raw.githubusercontent.com/designxdevelop/magic-shell/main/package.blood"
+const UPDATE_REPO_URL: str = "https://github.com/designxdevelop/magic-shell.git"
 const UPDATE_CHECK_INTERVAL_MS: u64 = 86_400_000
 
 pub struct UpdateInfo {
@@ -20,13 +22,6 @@ priv struct UpdateCheckState {
     last_check: u64 = 0,
     latest_version: Option<str> = .None,
     dismissed: Option<str> = .None,
-}
-
-pub struct UpdateTarget {
-    pub command: str,
-    pub args: Vec<str>,
-    pub env_key: str,
-    pub env_value: str,
 }
 
 pub struct UpdateResult {
@@ -69,6 +64,27 @@ pub fn is_newer_version(latest: str, current: str) -> bool {
     false
 }
 
+/// Reads `version: "x.y.z"` from package.blood (or the manifest text in tests).
+pub fn parse_package_version(text: str) -> Option<str> {
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("version:") {
+            let rest = t[8..t.len()].trim()
+            if rest.starts_with("\"") {
+                let inner = rest[1..rest.len()]
+                for i in 0..inner.len() {
+                    if inner.byte(i) == '"' {
+                        let version = inner[0..i].trim()
+                        if version.len() > 0 { return .Some(version.clone()) }
+                        return .None
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
 priv fn now_ms() -> u64 needs { std.sys.Clock } {
     let wall = std.sys.Clock.wall()
     if wall.ns <= 0 { 0 } else { (wall.ns / 1_000_000).to_u64() }
@@ -103,7 +119,7 @@ pub fn dismiss_update(version: str) needs { std.sys.Fs, std.sys.Env } {
 }
 
 // ---------------------------------------------------------------------------
-// Package-manager target resolution
+// Source installation paths
 // ---------------------------------------------------------------------------
 
 priv fn normalize_slashes(path: str) -> str {
@@ -136,142 +152,137 @@ priv fn path_basename(path: str) -> str {
     trimmed[idx + 1..].clone()
 }
 
-pub fn get_update_target(package_root: str, version: str) -> Option<UpdateTarget> {
-    let normalized = normalize_slashes(package_root)
-    let package_spec = "${UPDATE_PACKAGE_NAME}@${version}"
-
-    if normalized.contains("/pnpm/global/") {
-        // pnpm's current global-dir may differ from this versioned installation.
-        return .None
-    }
-    if normalized.contains("/install/global/node_modules/") {
-        let global_root = path_dirname(path_dirname(path_dirname(normalized.clone())))
-        let bun_install = path_dirname(path_dirname(global_root))
-        return .Some(UpdateTarget {
-            command: "bun".clone(),
-            args: ["add".clone(), "-g".clone(), package_spec],
-            env_key: "BUN_INSTALL".clone(),
-            env_value: bun_install,
-        })
-    }
-    let suffix = "/node_modules/${UPDATE_PACKAGE_NAME}"
-    if normalized.ends_with(suffix) {
-        let parent = path_dirname(path_dirname(path_dirname(normalized.clone())))
-        let prefix = if path_basename(parent) == "lib" { path_dirname(parent) } else { parent }
-        return .Some(UpdateTarget {
-            command: "npm".clone(),
-            args: ["install".clone(), "-g".clone(), "--prefix".clone(), prefix, package_spec],
-            env_key: "".clone(),
-            env_value: "".clone(),
-        })
-    }
-    .None
-}
-
-priv fn quote_update_arg(arg: str) -> str {
-    if arg.len() == 0 { return "\"\"".clone() }
-    let needs_quote = arg.contains(" ") || arg.contains("\t") || arg.contains("\"")
-    if !needs_quote { return arg.clone() }
-    "\"${arg.replace("\"", "\\\"")}\""
-}
-
-pub fn format_update_command(target: Option<UpdateTarget>) -> str {
-    if target is .Some(t) {
-        let parts: Vec<str> = [quote_update_arg(t.command)]
-        for arg in t.args.view_of() {
-            parts.push(quote_update_arg(arg))
-        }
-        return std.text.join(parts, " ")
-    }
-    "Update this installation manually with its package manager."
-}
-
-priv fn resolve_update_target(version: str) -> Option<UpdateTarget> needs { std.sys.Fs, std.sys.Process } {
-    let self_path = std.sys.Process.self_path() ?? { return .None }
-    let resolved = std.path.resolve(self_path) ?? self_path
-    let directory = path_dirname(resolved)
-    while directory.len() > 0 && directory != "/" {
-        let metadata = std.path.join(directory, "package.json")
-        if std.sys.Fs.exists(metadata) ?? false {
-            let text = std.sys.Fs.read_text(metadata) ?? ""
-            let c = std.json.Cursor.new(text)
-            let name = (c.opt_str("name") ?? .None) ?? ""
-            if name == UPDATE_PACKAGE_NAME {
-                return get_update_target(directory, version)
-            }
-        }
-        let parent = path_dirname(directory)
-        if parent == directory { break }
-        directory = parent
-    }
-    .None
-}
-
-pub fn update_command_for_current_install(version: str) -> str needs { std.sys.Fs, std.sys.Process } {
-    format_update_command(resolve_update_target(version))
-}
-
-pub fn perform_update(version: str) -> UpdateResult needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let target = resolve_update_target(version)
-    let update_command = format_update_command(target)
-    if target is .Some(t) {
-        let cmd = if t.env_key.len() > 0 && detect_platform() != .Windows {
-            let c = std.sys.command("env")
-            std.sys.arg(mut c, "${t.env_key}=${t.env_value}")
-            std.sys.arg(mut c, t.command)
-            for arg in t.args {
-                std.sys.arg(mut c, arg)
-            }
-            c
-        } else {
-            let c = std.sys.command(t.command)
-            for arg in t.args {
-                std.sys.arg(mut c, arg)
-            }
-            c
-        }
-        let out = std.sys.Process.run_status(cmd) ?? {
-            return UpdateResult { success: false, output: "Could not start the package manager.".clone() }
-        }
-        let success = match out.status {
-            .Code { code } => code == 0,
-            _ => false,
-        }
-        let combined = "${out.stdout}${out.stderr}".trim()
-        let output = if combined.len() > 0 { combined } else { update_command }
-        return UpdateResult { success, output }
-    }
-    UpdateResult {
-        success: false,
-        output: "Cannot identify this installation's package manager; update it manually.".clone(),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Registry check with 24h cache
-// ---------------------------------------------------------------------------
-
-priv fn fetch_latest_version() -> Option<str> needs { http.Client } {
-    let base = http.ClientRequest.get(UPDATE_REGISTRY_URL)
-        .with_timeout(http.ClientTimeout { total_ms: 3_000 })
-    let req = try { base.with_header("Accept", "application/json")? } catch { _ => { return .None } }
-    let resp = http.Client.execute(req) ?? { return .None }
-    if resp.status != 200 { return .None }
-    let text = resp.text() ?? { return .None }
-    let c = std.json.Cursor.new(text)
-    match c.opt_str("version") ?? .None {
+priv fn update_env(name: str) -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
         .Some(v) if v.len() > 0 => .Some(v),
         _ => .None,
     }
 }
 
-pub fn update_info_for(latest: str) -> UpdateInfo needs { std.sys.Fs, std.sys.Process } {
+/// Directory where automatic updates keep a clone of the source repository.
+pub fn update_source_dir() -> str needs { std.sys.Env } {
+    if update_env("MAGIC_SHELL_SOURCE") is .Some(dir) { return dir }
+    std.path.join(config_dir(), "source")
+}
+
+/// Prefix the running binary was installed under (`<prefix>/bin/msh`).
+pub fn install_prefix() -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if update_env("MAGIC_SHELL_PREFIX") is .Some(prefix) { return prefix }
+    let fallback = std.path.join(home_dir(), ".local")
+    let self_path = std.sys.Process.self_path() ?? { return fallback }
+    let resolved = std.path.resolve(self_path) ?? self_path
+    let normalized = normalize_slashes(resolved)
+    let bin_dir = path_dirname(normalized)
+    if path_basename(bin_dir) != "bin" { return fallback }
+    let prefix = path_dirname(bin_dir)
+    if prefix.len() == 0 || prefix == "." { return fallback }
+    prefix
+}
+
+priv fn blood_binary() -> str needs { std.sys.Env, std.sys.Fs } {
+    if update_env("BLOOD") is .Some(path) { return path }
+    let candidate = std.path.join(std.path.join(home_dir(), ".blood"), "bin/blood")
+    if std.sys.Fs.exists(candidate) ?? false { return candidate }
+    "blood".clone()
+}
+
+pub fn source_update_command() -> str {
+    "git pull && make build && make install".clone()
+}
+
+// ---------------------------------------------------------------------------
+// Running source update commands
+// ---------------------------------------------------------------------------
+
+priv fn run_command(name: str, args: Vec<str>) -> UpdateResult needs { std.sys.Process } {
+    let cmd = std.sys.command(name)
+    for arg in args.view_of() {
+        std.sys.arg(mut cmd, arg.clone())
+    }
+    let out = std.sys.Process.run_status(cmd) ?? {
+        return UpdateResult { success: false, output: "Could not start ${name}.".clone() }
+    }
+    let success = match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+    let combined = "${out.stdout}${out.stderr}".trim()
+    let shown: Vec<str> = [name.clone()]
+    for arg in args.view_of() {
+        shown.push(arg.clone())
+    }
+    let fallback = std.text.join(shown, " ")
+    let output = if combined.len() > 0 { combined } else { fallback }
+    UpdateResult { success, output }
+}
+
+/// Pulls or clones the source repository, rebuilds and reinstalls both binaries.
+pub fn perform_source_update() -> UpdateResult needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    ensure_config_dir()
+    let source_dir = update_source_dir()
+    let prefix = install_prefix()
+    let git_marker = std.path.join(source_dir.clone(), ".git")
+    if std.sys.Fs.exists(git_marker) ?? false {
+        let pulled = run_command("git", ["-C".clone(), source_dir.clone(), "pull".clone(), "--ff-only".clone()])
+        if !pulled.success {
+            return UpdateResult {
+                success: false,
+                output: "git pull failed:\n${pulled.output}".clone(),
+            }
+        }
+    } else {
+        if std.sys.Fs.exists(source_dir) ?? false {
+            // Allow an existing empty directory; anything else is refused by git clone.
+        }
+        let cloned = run_command("git", ["clone".clone(), "--depth".clone(), "1".clone(), UPDATE_REPO_URL.clone(), source_dir.clone()])
+        if !cloned.success {
+            return UpdateResult {
+                success: false,
+                output: "git clone failed:\n${cloned.output}".clone(),
+            }
+        }
+    }
+    let blood = blood_binary()
+    let installed = run_command("make", [
+        "-C".clone(),
+        source_dir.clone(),
+        "install".clone(),
+        "PREFIX=${prefix}".clone(),
+        "BLOOD=${blood}".clone(),
+    ])
+    if !installed.success {
+        return UpdateResult {
+            success: false,
+            output: "Build failed:\n${installed.output}".clone(),
+        }
+    }
+    UpdateResult {
+        success: true,
+        output: if installed.output.len() > 0 { installed.output } else { "Updated ${source_dir} and installed to ${prefix}/bin.".clone() },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Version check with 24h cache
+// ---------------------------------------------------------------------------
+
+priv fn fetch_latest_version() -> Option<str> needs { http.Client } {
+    let base = http.ClientRequest.get(UPDATE_VERSION_URL)
+        .with_timeout(http.ClientTimeout { total_ms: 3_000 })
+    let req = try { base.with_header("Accept", "text/plain")? } catch { _ => { return .None } }
+    let resp = http.Client.execute(req) ?? { return .None }
+    if resp.status != 200 { return .None }
+    let text = resp.text() ?? { return .None }
+    parse_package_version(text)
+}
+
+pub fn update_info_for(latest: str) -> UpdateInfo {
     UpdateInfo {
         current: APP_VERSION,
         latest: latest.clone(),
         available: true,
         failed: false,
-        update_command: update_command_for_current_install(latest),
+        update_command: source_update_command(),
     }
 }
 
@@ -292,10 +303,9 @@ pub fn check_update_cached(force: bool) -> UpdateInfo needs { http.Client, std.s
                 }
             }
             if !is_newer_version(APP_VERSION, latest) {
-                return UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: update_command_for_current_install(latest) }
+                return UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: source_update_command() }
             }
         } else {
-            // No cached version yet: treat as up-to-date.
             return UpdateInfo { current: APP_VERSION, latest: APP_VERSION, available: false, failed: false, update_command: "" }
         }
     }
@@ -316,28 +326,11 @@ pub fn check_update_cached(force: bool) -> UpdateInfo needs { http.Client, std.s
             if is_newer_version(latest, APP_VERSION) && !dismissed {
                 update_info_for(latest)
             } else {
-                UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: update_command_for_current_install(latest) }
+                UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: source_update_command() }
             }
         },
         .None => UpdateInfo { current: APP_VERSION, latest: "", available: false, failed: true, update_command: "" },
     }
-}
-
-/// Reads only the cached state, without network I/O, for startup banners.
-pub fn cached_update_banner() -> Option<UpdateInfo> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    let state = load_update_state()
-    if state.latest_version is .Some(latest) {
-        if is_newer_version(latest, APP_VERSION) {
-            let dismissed = match state.dismissed {
-                .Some(v) => v == latest,
-                .None => false,
-            }
-            if !dismissed {
-                return .Some(update_info_for(latest))
-            }
-        }
-    }
-    .None
 }
 
 pub fn check_update() -> UpdateInfo needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
@@ -360,7 +353,7 @@ pub fn process_update_check(check_enabled: bool, auto_update: bool, force: bool,
         return .None
     }
     if install || auto_update {
-        let result = perform_update(info.latest)
+        let result = perform_source_update()
         if result.success {
             dismiss_update(info.latest)
         }
@@ -372,21 +365,23 @@ pub fn process_update_check(check_enabled: bool, auto_update: bool, force: bool,
 pub fn format_update_banner_lines(info: UpdateInfo) -> Vec<str> {
     [
         "Update available! ${info.current} → ${info.latest}".clone(),
-        "Run: ${info.update_command}".clone(),
+        "Run: msh --check-update   (or: ${info.update_command})".clone(),
+        "Auto-update: msh --auto-update".clone(),
     ]
 }
 
-pub fn format_update_message_for_tui(info: UpdateInfo, auto_update: bool) -> str {
-    if auto_update {
-        return "Update available (${info.current} → ${info.latest}). Installing...".clone()
-    }
+pub fn format_update_message_for_tui(info: UpdateInfo) -> str {
     "Update available: ${info.current} → ${info.latest}\nRun /update to install, or /auto-update to enable automatic updates.".clone()
 }
 
 pub fn should_run_startup_update_check(args: Vec<str>) -> bool {
     if args.len() == 0 { return false }
     let first = args[0]
-    let skip = ["--version", "-v", "--check-update", "--auto-update", "--no-auto-update", "--no-update-check", "--enable-update-check"]
+    let skip = [
+        "--version", "-v", "--help", "-h", "--check-update",
+        "--auto-update", "--no-auto-update",
+        "--no-update-check", "--enable-update-check",
+    ]
     for flag in skip {
         if first == flag { return false }
     }
@@ -394,51 +389,27 @@ pub fn should_run_startup_update_check(args: Vec<str>) -> bool {
 }
 
 test "semver comparison" {
-    assert is_newer_version("1.3.0", "1.2.9")
+    assert is_newer_version("1.3.1", "1.3.0")
     assert is_newer_version("1.10.0", "1.9.9")
     assert is_newer_version("2.0.0", "1.99.99")
-    assert !is_newer_version("1.2.9", "1.2.9")
-    assert !is_newer_version("1.2.8", "1.2.9")
-    assert !is_newer_version("1.2.9-beta.1", "1.2.9")
+    assert !is_newer_version("1.3.1", "1.3.1")
+    assert !is_newer_version("1.2.9", "1.3.1")
+    assert !is_newer_version("1.3.1-beta.1", "1.3.1")
 }
 
-test "update targets match npm and bun global layouts" {
-    for prefix in ["/Users/austin/.local", "/Users/austin/.nvm/versions/node/v26.7.0", "/tmp/prefix with spaces"] {
-        let root = "${prefix}/lib/node_modules/@austinthesing/magic-shell"
-        let target = get_update_target(root, "1.1.9")
-        assert target is .Some(_)
-        if target is .Some(t) {
-            assert t.command == "npm"
-            let want_prefix = prefix.clone()
-            assert t.args == ["install", "-g", "--prefix", want_prefix.clone(), "@austinthesing/magic-shell@1.1.9"]
-            let shown = if want_prefix.contains(" ") { "\"${want_prefix}\"" } else { want_prefix.clone() }
-            assert format_update_command(.Some(t)) == "npm install -g --prefix ${shown} @austinthesing/magic-shell@1.1.9"
-        }
-    }
-    assert get_update_target("/Users/austin/.local/share/pnpm/global/v11/example/node_modules/@austinthesing/magic-shell", "latest") is .None
-    assert get_update_target("/tmp/magic-shell-checkout", "latest") is .None
-    assert format_update_command(.None) == "Update this installation manually with its package manager."
-}
-
-test "windows npm and custom bun roots are recognized" {
-    let win = get_update_target("C:\\Users\\austin\\AppData\\Roaming\\npm\\node_modules\\@austinthesing\\magic-shell", "latest")
-    assert win is .Some(_)
-    if win is .Some(t) {
-        assert t.command == "npm"
-        assert t.args == ["install", "-g", "--prefix", "C:/Users/austin/AppData/Roaming/npm", "@austinthesing/magic-shell@latest"]
-    }
-    let bun = get_update_target("/custom-bun/install/global/node_modules/@austinthesing/magic-shell", "latest")
-    assert bun is .Some(_)
-    if bun is .Some(t) {
-        assert t.command == "bun"
-        assert t.args == ["add", "-g", "@austinthesing/magic-shell@latest"]
-        assert t.env_key == "BUN_INSTALL" && t.env_value == "/custom-bun"
-    }
+test "package.blood version parsing" {
+    let manifest = "Package {\n    name: \"magic-shell\"\n    version: \"1.4.2\"\n    toolchain: \"0.0.24\"\n}"
+    assert parse_package_version(manifest) is .Some("1.4.2")
+    assert parse_package_version("Package { version: \"2.0.0\" }") is .None
+    assert parse_package_version("Package {\n}") is .None
+    assert parse_package_version("Package {\n    version: \"\"\n}") is .None
 }
 
 test "startup update check skips utility flags" {
     assert !should_run_startup_update_check([])
     assert !should_run_startup_update_check(["--version"])
+    assert !should_run_startup_update_check(["--help"])
     assert !should_run_startup_update_check(["--check-update"])
+    assert !should_run_startup_update_check(["--auto-update"])
     assert should_run_startup_update_check(["list files"])
 }

@@ -4,13 +4,16 @@
 Usage:
   python3 benchmarks/bench.py [--iterations 25] [--e2e-iterations 15] [--json benchmarks/results.json]
 
-The script builds the legacy CLI with Bun into a temporary directory, starts a local
-OpenAI-compatible stub, runs both CLIs against the same temporary HOME/config, and reports
-median wall-clock time and speedup. No network access or API keys are needed.
+The script extracts the last TypeScript/Bun release (commit bfdc935) into a temporary
+directory, installs its pinned dependencies with Bun, and builds the legacy CLI there. It then
+starts a local OpenAI-compatible stub, runs both CLIs against the same temporary HOME/config,
+and reports median wall-clock time and speedup. No API keys are needed; the first run may need
+network access if Bun's package cache is empty.
 """
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import platform
@@ -18,6 +21,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -26,6 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BLOOD = ROOT / "dist" / "msh"
+LEGACY_REF = "bfdc935"
 
 
 class StubHandler(BaseHTTPRequestHandler):
@@ -131,9 +136,22 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="magic-shell-old-"))
     old_bundle = tmp / "index.js"
+    archive = subprocess.run(
+        ["git", "-C", str(ROOT), "archive", "--format=tar", LEGACY_REF, "--", "package.json", "bun.lock", "tsconfig.json", "src"],
+        capture_output=True,
+    )
+    if archive.returncode != 0:
+        print(f"Could not read the TypeScript release from git commit {LEGACY_REF}; use a full clone.", file=sys.stderr)
+        return 1
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(tmp, filter="data")
     subprocess.run(
-        [bun, "build", str(ROOT / "legacy" / "src" / "index.ts"), "--target", "bun", "--outfile", str(old_bundle)],
-        cwd=ROOT, check=True, stdout=subprocess.DEVNULL,
+        [bun, "install", "--frozen-lockfile", "--production", "--ignore-scripts"],
+        cwd=tmp, check=True, stdout=subprocess.DEVNULL,
+    )
+    subprocess.run(
+        [bun, "build", str(tmp / "src" / "index.ts"), "--target", "bun", "--outfile", str(old_bundle)],
+        cwd=tmp, check=True, stdout=subprocess.DEVNULL,
     )
     old_cmd = [bun, str(old_bundle)]
     new_cmd = [str(BLOOD)]

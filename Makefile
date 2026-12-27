@@ -1,11 +1,17 @@
 BLOOD ?= blood
+PREFIX ?= $(HOME)/.local
 
-.PHONY: build test check lint dev dev-tui clean
+.PHONY: build install test check lint dev dev-tui clean
 
 build:
 	mkdir -p dist
 	$(BLOOD) build -o dist/msh
 	$(BLOOD) build magic_shell_tui.main -o dist/mshell
+
+install: build
+	install -d "$(PREFIX)/bin"
+	install -m 0755 dist/msh "$(PREFIX)/bin/msh"
+	install -m 0755 dist/mshell "$(PREFIX)/bin/mshell"
 
 test:
 	$(BLOOD) test

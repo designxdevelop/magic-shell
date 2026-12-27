@@ -1,0 +1,102 @@
+name: Release npm migration notice
+
+# Pushes a v* tag to publish the final migration-notice package to npm.
+# The native Magic Shell build itself is built from source with Blood.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-migration-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish-npm:
+    # npm OIDC trusted publishing requires a GitHub-hosted runner.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+
+      - name: Install npm with trusted publishing support
+        run: npm install --global npm@latest
+
+      - name: Check tag and published version
+        id: npm
+        working-directory: npm
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, appendFileSync } from 'node:fs'
+          const { name, version } = JSON.parse(readFileSync('package.json', 'utf8'))
+          if (process.env.REF_TYPE === 'tag' && process.env.REF_NAME !== `v${version}`) {
+            throw new Error(`Tag ${process.env.REF_NAME} does not match package version ${version}`)
+          }
+          const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}/${version}`)
+          if (!response.ok && response.status !== 404) throw new Error(`npm registry returned ${response.status}`)
+          appendFileSync(process.env.GITHUB_OUTPUT, `exists=${response.ok}\n`)
+          JS
+
+      - name: Publish to npm
+        if: steps.npm.outputs.exists != 'true'
+        working-directory: npm
+        run: npm publish --access public
+
+      - name: Verify published package from a clean install
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="$(node -p "require('./npm/package.json').name")"
+          version="$(node -p "require('./npm/package.json').version")"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          mkdir -p "$scratch/home"
+          touch "$scratch/user.npmrc" "$scratch/global.npmrc"
+          export NPM_CONFIG_USERCONFIG="$scratch/user.npmrc"
+          export NPM_CONFIG_GLOBALCONFIG="$scratch/global.npmrc"
+          export NPM_CONFIG_REGISTRY=https://registry.npmjs.org
+          export NPM_CONFIG_FETCH_RETRIES=0
+          unset NODE_AUTH_TOKEN NPM_TOKEN
+          for attempt in 1 2 3 4 5 6; do
+            project="$scratch/project-$attempt"
+            mkdir -p "$project"
+            printf '%s\n' '{"name":"msh-migration-smoke","version":"0.0.0","private":true}' > "$project/package.json"
+            if (cd "$project" && HOME="$scratch/home" NPM_CONFIG_CACHE="$scratch/cache-$attempt" npm install --ignore-scripts --no-audit --no-fund --save-exact "$name@$version"); then
+              installed="$(cd "$project" && node -p "require('./node_modules/$name/package.json').version")"
+              test "$installed" = "$version"
+              version_out="$(cd "$project" && env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" ./node_modules/.bin/msh --version)"
+              printf '%s\n' "$version_out"
+              printf '%s\n' "$version_out" | head -1 | grep -F "magic-shell v$version (npm package retired)"
+              printf '%s\n' "$version_out" | grep -F "make build && make install"
+              set +e
+              cli_out="$(cd "$project" && env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" ./node_modules/.bin/msh "list files" 2>&1)"
+              cli_code=$?
+              set -e
+              test "$cli_code" -eq 1
+              printf '%s\n' "$cli_out" | grep -F "native Blood CLI"
+              install_out="$(cd "$project" && node "node_modules/$name/bin/migration.js" --install)"
+              printf '%s\n' "$install_out" | grep -F "native Blood CLI"
+              exit 0
+            fi
+            if [ "$attempt" -eq 6 ]; then
+              echo "Published package could not be installed after six attempts" >&2
+              exit 1
+            fi
+            sleep "$((attempt * 15))"
+          done

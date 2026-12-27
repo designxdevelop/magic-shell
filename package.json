@@ -1,5 +1,5 @@
 {
-  "name": "@austinthesing/magic-shell",
+  "name": "magic-shell",
   "version": "1.2.9",
   "description": "Natural language to terminal commands, implemented in Blood.",
   "private": true,
@@ -7,6 +7,7 @@
     "dev": "blood run",
     "dev:tui": "blood run magic_shell_tui.main",
     "build": "mkdir -p dist && blood build -o dist/msh && blood build magic_shell_tui.main -o dist/mshell",
+    "install": "make install",
     "check": "blood check",
     "test": "blood test",
     "lint": "blood lint"

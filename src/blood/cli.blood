@@ -62,11 +62,11 @@ pub fn cli_print_help(config: Config) needs { std.sys.Stdio } {
     cli_out("  msh --no-repo-context    Disable project context detection\n")
     cli_out("  msh --safety <level>     Set safety level (strict, moderate, relaxed)\n")
     cli_out("  msh --version            Show version\n")
-    cli_out("  msh --check-update       Check for updates\n")
-    cli_out("  msh --auto-update        Enable automatic updates\n")
-    cli_out("  msh --no-auto-update     Disable automatic updates\n")
-    cli_out("  msh --no-update-check    Disable update checking\n")
-    cli_out("  msh --enable-update-check Enable update checking\n")
+    cli_out("  msh --check-update       Check and install source updates\n")
+    cli_out("  msh --auto-update        Enable automatic source updates\n")
+    cli_out("  msh --no-auto-update     Disable automatic source updates\n")
+    cli_out("  msh --no-update-check    Disable startup update checks\n")
+    cli_out("  msh --enable-update-check Enable startup update checks\n")
     cli_out("  msh --help               Show this help\n")
     cli_out("\n${c.bold}TUI MODE${c.reset}\n")
     cli_out("  mshell                   Launch interactive TUI with themes, history, shortcuts\n")
@@ -563,39 +563,57 @@ priv fn run_translate(query: str, execute: bool, dry_run: bool, repo_override: O
     0
 }
 
-pub fn cli_update_check() -> u8 needs { http.Client, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let config = load_config()
+pub fn cli_check_update(config: Config) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
     let c = ansi_colors(active_theme_name(config))
-    let result = process_update_check(true, config.auto_update, true, false)
-    match result {
-        .Failed => {
-            cli_out("${c.warning}Could not check for updates.${c.reset}\n")
-            0
-        },
+    match process_update_check(true, false, true, true) {
         .UpToDate { current } => {
             cli_out("${c.success}✓ You're running the latest version (${current})${c.reset}\n")
             0
         },
         .Updated { info, success, output } => {
             if success {
-                cli_out("${c.success}✓ Updated to v${info.latest}${c.reset}\n")
+                cli_out("${c.success}✓ Updated to v${info.latest} from source${c.reset}\n")
+                cli_out("${c.dim}Run msh or mshell again to use the new version.${c.reset}\n")
                 0
             } else {
-                cli_out("${c.warning}Update failed:${c.reset} ${output}\n")
-                cli_out("Try manually: ${c.info}${info.update_command}${c.reset}\n")
+                cli_err("${c.error}Update failed:${c.reset} ${output}")
+                cli_err("${c.dim}Try manually: ${info.update_command}${c.reset}")
                 1
             }
         },
         .Notified { info } => {
-            cli_out("${c.success}Update available!${c.reset} ${info.current} → ${info.latest}\n")
-            cli_out("Run: ${c.info}${info.update_command}${c.reset}\n")
-            cli_out("Or enable auto-update: ${c.info}msh --auto-update${c.reset}\n")
+            cli_out("Update available: ${info.current} → ${info.latest}\n")
+            cli_out("Run: ${info.update_command}\n")
             0
         },
-        .None => {
+        .Failed => {
             cli_out("${c.warning}Could not check for updates.${c.reset}\n")
-            0
+            cli_err("${c.dim}Check your connection; manual update: ${source_update_command()}${c.reset}")
+            1
         },
+        .None => 0,
+    }
+}
+
+pub fn cli_startup_update_check(config: Config) needs { http.Client, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    if !config.check_for_updates && !config.auto_update { return }
+    let c = ansi_colors(active_theme_name(config))
+    match process_update_check(config.check_for_updates, config.auto_update, false, false) {
+        .Notified { info } => {
+            let lines = format_update_banner_lines(info)
+            for line in lines {
+                cli_err("${c.info}${line}${c.reset}")
+            }
+        },
+        .Updated { info, success, output } => {
+            if success {
+                cli_err("${c.success}✓ Updated to v${info.latest} from source. Restart msh or mshell to use it.${c.reset}")
+            } else {
+                cli_err("${c.warning}Auto-update failed:${c.reset} ${output}")
+                cli_err("${c.dim}Try manually: ${info.update_command}${c.reset}")
+            }
+        },
+        _ => {},
     }
 }
 
@@ -613,14 +631,6 @@ pub fn run_cli() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Pro
     let first = args[0]
     let c = ansi_colors(active_theme_name(config))
 
-    if should_run_startup_update_check(args) && config.check_for_updates {
-        if cached_update_banner() is .Some(info) {
-            for line in format_update_banner_lines(info).view_of() {
-                cli_err("${c.info}${line}${c.reset}")
-            }
-        }
-    }
-
     match first {
         "--help" | "-h" => {
             cli_print_help(config)
@@ -630,12 +640,13 @@ pub fn run_cli() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Pro
             cli_out("magic-shell v${APP_VERSION}\n")
             return 0
         },
-        "--check-update" => return cli_update_check(),
+        "--check-update" => return cli_check_update(config),
         "--auto-update" => {
             config.auto_update = true
             config.check_for_updates = true
             let _ = save_config(config)
             cli_out("${c.success}✓ Auto-update enabled${c.reset}\n")
+            cli_out("${c.dim}Updates pull source and reinstall with make install.${c.reset}\n")
             return 0
         },
         "--no-auto-update" => {
@@ -757,6 +768,10 @@ pub fn run_cli() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Pro
         _ => {},
     }
 
+    if should_run_startup_update_check(args) {
+        cli_startup_update_check(config)
+    }
+
     // Query mode.
     let execute = false
     let dry_run = false
@@ -810,7 +825,7 @@ test "CLI outputs usage and version" {
         std.sys.Env.Test.push_arg("--version")
         assert run_cli() == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
-        assert out == "magic-shell v1.2.9\n"
+        assert out == "magic-shell v1.3.1\n"
     }
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.FsSys, http.Client.Stub(.empty()) } {
         std.sys.Env.Test.set("HOME", "/home/tester")

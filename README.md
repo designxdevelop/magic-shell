@@ -4,14 +4,15 @@
 
 Magic Shell turns plain English into shell commands. `msh` is the one-shot CLI; `mshell` is the interactive full-screen TUI with command palette, model/provider/theme pickers, safety confirmation, and history.
 
-The project was converted from TypeScript/Bun to Blood. The original implementation is preserved under [`legacy/`](legacy/) for reference and is not part of the Blood build.
+The previous TypeScript/Bun release is retired. The final npm package (`@austinthesing/magic-shell@1.3.0`, under `npm/`) is a migration notice that points users to the native Blood build; there is no new TypeScript runtime release.
 
-- **Product page and benchmarks:** <https://designxdevelop.com/tools/magic-shell/>
-- **Full documentation (migrated from mshell.dev):** <https://designxdevelop.com/tools/magic-shell/docs/>
+- **Product page, docs and benchmarks:** <https://designxdevelop.com/tools/magic-shell/>
+- **Docs on the product page:** <https://designxdevelop.com/tools/magic-shell/#docs>
+- **Migration guide for npm/Bun/pnpm users:** <https://designxdevelop.com/tools/magic-shell/#migrate>
 
-The standalone site now lives in the [dxd-2026 repository](https://github.com/designxdevelop/dxd-2026) under `/tools/magic-shell/`. Benchmark: the Blood CLI is 8–16× faster to start, 5–6× faster for translation and dry-run, and about 3× faster for translate-and-run than the legacy Bun bundle (`benchmarks/results.json`).
+The standalone site now lives in the [dxd-2026 repository](https://github.com/designxdevelop/dxd-2026) under `/tools/magic-shell/`. Benchmark: the Blood CLI is 8–16× faster to start, 5–6× faster for translation and dry-run, and about 3× faster for translate-and-run than the previous TypeScript/Bun release (`benchmarks/results.json`).
 
-> **Blood is early pre-alpha.** Its cryptography and TLS (used by `pkg/http` for HTTPS) are unaudited. See the [Blood repository](https://github.com/anomalyco/blood) for current platform support.
+Magic Shell is built with [Blood](https://blood-lang.org/), an independent, blazing fast native language. It uses Blood rather than a language we created. See the [Blood repository](https://github.com/anomalyco/blood) for platform support.
 
 ## Requirements
 
@@ -33,14 +34,17 @@ blood --version
 ```bash
 blood pkg fetch          # restore pinned dependencies (already cached locally if present)
 make build               # or: bun run build
-./dist/msh --version
-./dist/mshell
+make install             # copies msh and mshell to ~/.local/bin
+msh --version
+mshell
 ```
 
 `make build` (or `bun run build`) produces:
 
 - `dist/msh` — CLI (`magic_shell.main`)
 - `dist/mshell` — interactive TUI (`magic_shell_tui.main`)
+
+`make install` installs both binaries to `$(HOME)/.local/bin` by default. Override the destination with `make install PREFIX=/some/prefix`. If you previously installed the TypeScript package from npm, Bun or pnpm, remove it first and see the migration guide above; your `~/.magic-shell/config.json`, history and API keys are reused by the native build.
 
 During development:
 
@@ -57,9 +61,9 @@ Optional `make` targets: `make test`, `make check`, `make lint`, `make dev`, `ma
 ## Quick start
 
 ```bash
-./dist/msh --setup
-./dist/msh "list all javascript files"
-./dist/mshell
+msh --setup
+msh "list all javascript files"
+mshell
 ```
 
 API keys can also come from the environment (highest priority):
@@ -96,17 +100,17 @@ msh -r "run the dev server"       # include project context for one query
 | `msh --safety <strict\|moderate\|relaxed>` | Set safety level (default `moderate`) |
 | `msh --thinking <off\|low\|medium\|high>` | Set reasoning level (default `low`) |
 | `msh --repo-context` / `--no-repo-context` | Toggle project context (default off) |
-| `msh --check-update` | Check npm for a newer Magic Shell version |
-| `msh --auto-update` / `--no-auto-update` | Toggle the auto-update preference |
-| `msh --no-update-check` / `--enable-update-check` | Toggle update checking |
-| `msh --version` / `--help` | Version or full help |
+| `msh --check-update` | Check GitHub `main`, then pull or clone into `~/.magic-shell/source`, rebuild and reinstall |
+| `msh --auto-update` / `--no-auto-update` | Toggle automatic source updates |
+| `msh --no-update-check` / `--enable-update-check` | Toggle the daily cached update check and startup banner |
+| `msh --version` / `--help` | Version (`1.3.1`) or full help |
 
 `msh` never runs shell commands without `-x`, and `-x` exits `1` without executing when the safety analyzer marks the command dangerous at its level. Translated commands are cleaned of code fences, wrapping backticks, and `Command:`/`Shell:` prefixes.
 
 ## Interactive TUI
 
 ```bash
-./dist/mshell
+mshell
 ```
 
 The TUI is built with Blood's `tui` package: a full-screen transcript, status bar, prompt, and keyboard-driven panels.
@@ -172,7 +176,7 @@ Levels: `strict` flags any match; `moderate` flags high/critical; `relaxed` flag
 
 Stored in `~/.magic-shell/`:
 
-- `config.json` — provider, model, API key fallbacks, thinking/safety, theme, repo context, update flags, custom models
+- `config.json` — provider, model, API key fallbacks, thinking/safety, theme, repo context, custom models
 - `history.json` — latest 100 TUI commands with inputs, outputs (truncated to 500 chars), and timestamps
 
 Existing TypeScript-era config files decode directly (empty-string API key fields, camelCase keys, unknown fields ignored). Invalid/stale model IDs fall back to the provider default and are written back.
@@ -191,25 +195,25 @@ Existing TypeScript-era config files decode directly (empty-string API key field
 | `src/blood/keychain.blood` | macOS Keychain / Linux `secret-tool` helpers |
 | `src/blood/api.blood` | System prompt, command cleaning, provider HTTP clients, response parsing |
 | `src/blood/theme.blood` | 8 themes and 24-bit ANSI palettes |
-| `src/blood/update.blood` | Semantic-version check against the npm registry |
 | `src/blood/cli.blood` | `msh` flag dispatch, setup, execution, `main` |
+| `src/blood/update.blood` | Source update checks, 24h cache, auto-update clone/pull/rebuild |
 | `src/blood/tui.blood` | `mshell` full-screen TUI and headless tests |
-| `benchmarks/bench.py` | Reproducible Blood vs legacy Bun benchmark (startup and local end-to-end) |
+| `npm/` | Final `1.3.0` npm migration-notice package and release workflow |
+| `benchmarks/bench.py` | Reproducible Blood vs last TypeScript release benchmark (startup and local end-to-end) |
 | `benchmarks/results.json` | Latest benchmark results shown on the dxd-2026 product page |
-| `legacy/` | Original TypeScript/Bun implementation, npm installer scripts, old CI/release workflows |
 
 All Blood files share the package namespace `magic_shell`; the TUI lives in `magic_shell_tui`.
 
 ## Parity and remaining notes
 
-The remaining checklist from the Blood conversion is closed: cached 24-hour update checks, package-manager target resolution and automatic installs, live TUI theme recoloring, clipboard copy, and async TUI translation/execution with an animated spinner.
+The remaining checklist from the Blood conversion is closed: live TUI theme recoloring, clipboard copy, and async TUI translation/execution with an animated spinner.
 
-- **TLS is Blood's pre-alpha, unaudited implementation.** HTTPS providers worked in local testing against macOS system roots, but it is not production-hardened.
+- **HTTPS** uses Blood's `pkg/http` package. See the [Blood repository](https://github.com/anomalyco/blood) for platform support.
 - **Keychain:** macOS uses `security` with a 3-second timeout; if the system keychain is unavailable, locked, or prompts, keys fall back to config automatically. Linux reads/deletes via `secret-tool` and falls back to config for writes (legacy `secret-tool` store needs stdin). Windows falls back to config. A failing keychain never hangs setup for more than 3 seconds.
-- **Update installs** follow the same layouts as the TypeScript updater: Bun global installs under `/install/global/node_modules/` update with `bun add -g` (keeping custom `BUN_INSTALL`), npm installs under `/node_modules/@austinthesing/magic-shell` update with `npm install -g --prefix`, pnpm and unknown/local builds (including this Blood checkout) require a manual update. The startup banner reads cached state only, so normal CLI startup stays fast; `--check-update` refreshes from the registry.
+- **Updates:** the native build checks `package.blood` on GitHub `main` once a day (config `checkForUpdates`, default `true`). `msh --check-update` or TUI `/update` pulls or clones into `~/.magic-shell/source`, rebuilds and installs to the same prefix. Set `autoUpdate` to `true` or run `msh --auto-update` to install new versions automatically; `msh --no-auto-update` keeps manual updates. The old npm updater is gone so it cannot install the retired TypeScript package. The native release version is `1.3.1`, which sorts after the final npm migration notice (`1.3.0`).
 - **TUI slash suggestions** are display-only; type the full command and press Enter. Legacy `!` aliases (`!help`, `!model`, `!dry`, …) run the matching slash action, and other `!cmd` text runs directly in the shell.
 - **Google Zen route** uses `https://opencode.ai/zen/v1/models/<model>:generateContent`; the legacy AI SDK construction appeared to duplicate the model path. No current catalog model uses this route.
-- **Docs** are no longer built from `website/` in this repository. They live in dxd-2026 at `/tools/magic-shell/docs/`; the model catalog generator there reads `legacy/src/lib/models.ts` until it is switched to the Blood catalog.
+- **Docs** are no longer built from `website/` in this repository. They live in dxd-2026 inline at `/tools/magic-shell/#docs` (individual `/docs/...` URLs still resolve).
 - No API key prefixes or prompt contents are logged, even if `DEBUG_API=1` is set.
 
 ## License

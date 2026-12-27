@@ -143,8 +143,8 @@ fn tui_config_summary(config: magic_shell.Config) -> str {
     lines.push("  Theme: ${config.theme}")
     lines.push("  Dry run by default: ${config.dry_run_by_default}")
     lines.push("  Repo context: ${config.repo_context}")
+    lines.push("  Update checks: ${config.check_for_updates}")
     lines.push("  Auto-update: ${config.auto_update}")
-    lines.push("  Update check: ${config.check_for_updates}")
     if config.cloudflare_account_id.len() > 0 {
         lines.push("  Cloudflare account: ${config.cloudflare_account_id}")
     }
@@ -175,7 +175,7 @@ fn tui_help_text() -> str {
   /repo                Toggle project context
   /config              Show config
   /history             Show history
-  /update              Check for updates
+  /update              Check and install source updates
   /auto-update         Toggle automatic updates
   /clear               Clear chat
   /help                Show help
@@ -191,7 +191,7 @@ Keys:
 // State setup and rendering
 // ---------------------------------------------------------------------------
 
-fn tui_new_state() -> TuiState needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.FsSys } {
+fn tui_new_state() -> TuiState needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.FsSys, std.sys.Clock } {
     let config = magic_shell.load_config()
     let history = magic_shell.load_history()
     let cwd = magic_shell.current_dir() ?? "/"
@@ -206,16 +206,35 @@ fn tui_new_state() -> TuiState needs { std.sys.Fs, std.sys.Env, std.sys.Process,
         exit_code: .None,
         execution_kind: "",
     })
-    if magic_shell.cached_update_banner() is .Some(update) {
-        messages.push(TuiMessage {
-            kind: .System,
-            text: magic_shell.format_update_message_for_tui(update, config.auto_update),
-            command: "",
-            safety: .None,
-            expanded: false,
-            exit_code: .None,
-            execution_kind: "",
-        })
+    match magic_shell.process_update_check(config.check_for_updates, config.auto_update, false, false) {
+        .Notified { info } => {
+            messages.push(TuiMessage {
+                kind: .System,
+                text: magic_shell.format_update_message_for_tui(info),
+                command: "",
+                safety: .None,
+                expanded: false,
+                exit_code: .None,
+                execution_kind: "",
+            })
+        },
+        .Updated { info, success, output } => {
+            let notice = if success {
+                "Updated to v${info.latest} from source. Restart mshell to use the new version."
+            } else {
+                "Auto-update failed: ${output}\nTry manually: ${info.update_command}"
+            }
+            messages.push(TuiMessage {
+                kind: .System,
+                text: notice.clone(),
+                command: "",
+                safety: .None,
+                expanded: false,
+                exit_code: .None,
+                execution_kind: "",
+            })
+        },
+        _ => {},
     }
     let dry_run = config.dry_run_by_default
     TuiState {
@@ -470,7 +489,7 @@ fn tui_palette_items() -> Vec<TuiModalItem> {
     items.push(TuiModalItem { label: "Select Thinking Level", value: "thinking" })
     items.push(TuiModalItem { label: "Toggle Project Context", value: "repo" })
     items.push(TuiModalItem { label: "Check for Updates", value: "update" })
-    items.push(TuiModalItem { label: "Toggle Auto-Update", value: "auto-update" })
+    items.push(TuiModalItem { label: "Toggle Auto-update", value: "auto-update" })
     items.push(TuiModalItem { label: "Show Config", value: "config" })
     items.push(TuiModalItem { label: "Show History", value: "history" })
     items.push(TuiModalItem { label: "Change Theme", value: "theme" })
@@ -819,20 +838,34 @@ fn tui_toggle_repo(mut s: TuiState) needs { std.sys.Fs, std.sys.Env, std.sys.Pro
     tui_push_system(mut s, "Project context ${state}.")
 }
 
-fn tui_run_update_check(mut s: TuiState) needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
-    let result = magic_shell.process_update_check(true, false, true, true)
-    match result {
-        .UpToDate { current } => tui_push_system(mut s, "Already on the latest version (${current})."),
+fn tui_toggle_auto_update(mut s: TuiState) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    s.config.auto_update = !s.config.auto_update
+    if s.config.auto_update { s.config.check_for_updates = true }
+    let _ = magic_shell.save_config(s.config)
+    let state = if s.config.auto_update { "on" } else { "off" }
+    tui_push_system(mut s, "Auto-update: ${state}.")
+}
+
+fn tui_run_manual_update(mut s: TuiState) needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    tui_push_system(mut s, "Checking for updates...")
+    match magic_shell.process_update_check(true, false, true, true) {
+        .UpToDate { current } => {
+            tui_push_system(mut s, "Already on the latest version (${current}).")
+        },
         .Updated { info, success, output } => {
             if success {
-                tui_push_system(mut s, "Updated to v${info.latest}. Restart mshell to use the new version.")
+                tui_push_system(mut s, "Updated to v${info.latest} from source. Restart mshell to use the new version.")
             } else {
-                tui_push_system(mut s, "Update failed:\n${output}\nTry manually: ${info.update_command}")
+                tui_push_system(mut s, "Update failed:\n${tui_truncate(output, 800)}\nTry manually: ${info.update_command}")
             }
         },
-        .Failed => tui_push_system(mut s, "Could not check for updates."),
-        .Notified { info } => tui_push_system(mut s, magic_shell.format_update_message_for_tui(info, false)),
-        .None => tui_push_system(mut s, "Could not check for updates."),
+        .Notified { info } => {
+            tui_push_system(mut s, magic_shell.format_update_message_for_tui(info))
+        },
+        .Failed => {
+            tui_push_system(mut s, "Could not check for updates. Manual update:\n  ${magic_shell.source_update_command()}")
+        },
+        .None => {},
     }
 }
 
@@ -867,15 +900,11 @@ fn tui_run_palette_action(mut s: TuiState, value: str) -> tui.Action needs { htt
             .Redraw
         },
         "update" => {
-            tui_run_update_check(mut s)
+            tui_run_manual_update(mut s)
             .Redraw
         },
         "auto-update" => {
-            s.config.auto_update = !s.config.auto_update
-            if s.config.auto_update { s.config.check_for_updates = true }
-            let _ = magic_shell.save_config(s.config)
-            let state = if s.config.auto_update { "enabled" } else { "disabled" }
-            tui_push_system(mut s, "Auto-update ${state}.")
+            tui_toggle_auto_update(mut s)
             .Redraw
         },
         "config" => {
@@ -945,15 +974,11 @@ fn tui_handle_slash(mut s: TuiState, text: str) -> tui.Action needs { http.Clien
             .Redraw
         },
         "/update" => {
-            tui_run_update_check(mut s)
+            tui_run_manual_update(mut s)
             .Redraw
         },
         "/auto-update" => {
-            s.config.auto_update = !s.config.auto_update
-            if s.config.auto_update { s.config.check_for_updates = true }
-            let _ = magic_shell.save_config(s.config)
-            let state = if s.config.auto_update { "enabled" } else { "disabled" }
-            tui_push_system(mut s, "Auto-update ${state}.")
+            tui_toggle_auto_update(mut s)
             .Redraw
         },
         "/clear" => {
@@ -1474,7 +1499,7 @@ pub fn main() -> u8 {
 // Headless tests
 // ---------------------------------------------------------------------------
 
-fn tui_test_state() -> TuiState needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.FsSys } {
+fn tui_test_state() -> TuiState needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.FsSys, std.sys.Clock } {
     tui_new_state()
 }
 

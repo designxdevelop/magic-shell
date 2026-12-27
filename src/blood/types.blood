@@ -1,6 +1,8 @@
 /// Shared types for the Magic Shell Blood port.
 namespace magic_shell
 
+pub const APP_VERSION: str = "1.3.1"
+
 /// Simple error type used by the command-line layer.
 @derive(Show)
 pub struct Failure {

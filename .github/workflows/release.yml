@@ -163,7 +163,7 @@ jobs:
           npm publish --access public
 
       - name: Verify published package from a clean npm install
-        timeout-minutes: 15
+        timeout-minutes: 30
         shell: bash
         run: |
           set -euo pipefail
@@ -178,7 +178,9 @@ jobs:
           export NPM_CONFIG_REGISTRY=https://registry.npmjs.org
           export NPM_CONFIG_FETCH_RETRIES=0
           unset NODE_AUTH_TOKEN NPM_TOKEN
-          for attempt in 1 2 3 4 5 6; do
+          # Large packages can take several minutes to become downloadable after
+          # the registry accepts the publish.
+          for attempt in $(seq 1 24); do
             project="$scratch/project-$attempt"
             mkdir -p "$project"
             printf '%s\n' '{"name":"msh-native-smoke","version":"0.0.0","private":true}' > "$project/package.json"
@@ -200,11 +202,11 @@ jobs:
               test -x "$project/node_modules/$name/native/linux-x64/mshell"
               exit 0
             fi
-            if [ "$attempt" -eq 6 ]; then
-              echo "Published package could not be installed after six attempts" >&2
+            if [ "$attempt" -eq 24 ]; then
+              echo "Published package could not be installed after 24 attempts" >&2
               exit 1
             fi
-            sleep "$((attempt * 15))"
+            sleep "$(( attempt < 4 ? attempt * 15 : 30 ))"
           done
 
       - name: Setup Bun
@@ -223,7 +225,7 @@ jobs:
           trap 'rm -rf -- "$scratch"' EXIT
           mkdir -p "$scratch/home"
           unset NODE_AUTH_TOKEN NPM_TOKEN
-          for attempt in 1 2 3 4 5 6; do
+          for attempt in $(seq 1 12); do
             bun_home="$scratch/bun-$attempt"
             if HOME="$scratch/home" BUN_INSTALL="$bun_home" BUN_INSTALL_CACHE_DIR="$scratch/bun-cache-$attempt" npm_config_registry=https://registry.npmjs.org bun add -g "$name@$version"; then
               version_out="$(env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" "$bun_home/bin/msh" --version)"
@@ -231,9 +233,9 @@ jobs:
               test "$version_out" = "magic-shell v$version"
               exit 0
             fi
-            if [ "$attempt" -eq 6 ]; then
-              echo "Published package could not be installed with Bun after six attempts" >&2
+            if [ "$attempt" -eq 12 ]; then
+              echo "Published package could not be installed with Bun after 12 attempts" >&2
               exit 1
             fi
-            sleep "$((attempt * 15))"
+            sleep 20
           done

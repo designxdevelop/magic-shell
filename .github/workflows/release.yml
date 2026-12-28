@@ -93,7 +93,8 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
+          # Do not set registry-url: it writes _authToken=${NODE_AUTH_TOKEN}
+          # into .npmrc, which blocks npm OIDC trusted publishing.
           package-manager-cache: false
 
       - name: Install npm with trusted publishing support
@@ -150,7 +151,10 @@ jobs:
       - name: Publish to npm
         if: steps.package.outputs.exists != 'true'
         working-directory: npm
-        run: npm publish --access public
+        run: |
+          unset NODE_AUTH_TOKEN NPM_TOKEN
+          npm --version
+          npm publish --access public
 
       - name: Verify published package from a clean npm install
         timeout-minutes: 15

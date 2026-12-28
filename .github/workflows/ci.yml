@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   blood:
@@ -47,3 +49,13 @@ jobs:
           blood build magic_shell_tui.main -o dist/mshell
           test -x dist/msh
           test -x dist/mshell
+
+  release:
+    needs: blood
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ github.ref_name }}

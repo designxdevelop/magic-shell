@@ -65,7 +65,7 @@ make npm-stage
 npm pack ./npm
 ```
 
-Release tags build all three platforms in `.github/workflows/release.yml`, assemble them into `npm/`, publish through npm trusted publishing, and smoke-test clean npm and Bun installs.
+Release tags run CI, which calls `.github/workflows/release.yml` to build all three platforms, assemble them into `npm/`, publish through npm trusted publishing, and smoke-test clean npm and Bun installs.
 
 During development:
 

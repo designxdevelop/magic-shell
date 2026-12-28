@@ -17,7 +17,7 @@ Natural language to terminal commands, implemented in Blood 0.0.24. See `README.
 
 - `package.blood` — name `magic-shell`, entry `magic_shell.main`, deps `regex`, `http`, `tui`, FFI + grants. `package.lock` is committed.
 - `src/blood/*.blood` — all share namespace `magic_shell` (no imports; qualified package names only). `tui.blood` uses `magic_shell_tui` and calls `magic_shell.*`.
-- `npm/` — `@austinthesing/magic-shell@1.3.1` native wrapper package. `bin/msh` and `bin/mshell` are POSIX launchers that resolve `native/<platform>/`; the package has no install scripts or JavaScript runtime. `.github/workflows/release.yml` builds `darwin-arm64`, `linux-x64` and `linux-arm64`, stages binaries into `npm/native/`, and publishes from tags. `make npm-stage` stages the host platform for local `npm pack ./npm` testing.
+- `npm/` — `@austinthesing/magic-shell@1.3.1` native wrapper package. `bin/msh` and `bin/mshell` are POSIX launchers that resolve `native/<platform>/`; the package has no install scripts or JavaScript runtime. `.github/workflows/ci.yml` calls reusable `.github/workflows/release.yml` on `v*` tags (the `ci.yml` caller identity is required by the npm OIDC trusted publisher); it builds `darwin-arm64`, `linux-x64` and `linux-arm64`, stages binaries into `npm/native/`, and publishes. `make npm-stage` stages the host platform for local `npm pack ./npm` testing.
 - `benchmarks/` — `bench.py` compares the Blood CLI with the retired TypeScript/Bun CLI from git history and writes `results.json`.
 - Product page, docs, migration guide and benchmarks live in the sibling `dxd-2026` site at `/tools/magic-shell/`; this repo no longer contains the standalone website.
 

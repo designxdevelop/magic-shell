@@ -25,3 +25,6 @@ npm-debug.log*
 
 # Blood build cache
 .blood/
+
+# Staged native binaries for npm releases
+npm/native/

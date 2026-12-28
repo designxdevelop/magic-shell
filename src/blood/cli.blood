@@ -62,8 +62,8 @@ pub fn cli_print_help(config: Config) needs { std.sys.Stdio } {
     cli_out("  msh --no-repo-context    Disable project context detection\n")
     cli_out("  msh --safety <level>     Set safety level (strict, moderate, relaxed)\n")
     cli_out("  msh --version            Show version\n")
-    cli_out("  msh --check-update       Check and install source updates\n")
-    cli_out("  msh --auto-update        Enable automatic source updates\n")
+    cli_out("  msh --check-update       Check for updates (source or package manager)\n")
+    cli_out("  msh --auto-update        Enable automatic source updates (source installs)\n")
     cli_out("  msh --no-auto-update     Disable automatic source updates\n")
     cli_out("  msh --no-update-check    Disable startup update checks\n")
     cli_out("  msh --enable-update-check Enable startup update checks\n")
@@ -588,7 +588,7 @@ pub fn cli_check_update(config: Config) -> u8 needs { http.Client, std.sys.Stdio
         },
         .Failed => {
             cli_out("${c.warning}Could not check for updates.${c.reset}\n")
-            cli_err("${c.dim}Check your connection; manual update: ${source_update_command()}${c.reset}")
+            cli_err("${c.dim}Check your connection; manual update: ${install_update_command()}${c.reset}")
             1
         },
         .None => 0,
@@ -642,6 +642,11 @@ pub fn run_cli() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Pro
         },
         "--check-update" => return cli_check_update(config),
         "--auto-update" => {
+            if is_package_install() {
+                cli_err("${c.warning}Auto-update is disabled for package-manager installs.${c.reset}")
+                cli_err("${c.dim}Update with: ${package_update_hint()}${c.reset}")
+                return 1
+            }
             config.auto_update = true
             config.check_for_updates = true
             let _ = save_config(config)

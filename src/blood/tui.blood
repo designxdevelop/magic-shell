@@ -133,8 +133,13 @@ fn tui_truncate(text: str, max: u64) -> str {
     "${text[0..cut]}…"
 }
 
-fn tui_config_summary(config: magic_shell.Config) -> str {
+fn tui_config_summary(config: magic_shell.Config) -> str needs { std.sys.Env } {
     let lines: Vec<str> = []
+    let auto_update = if magic_shell.is_package_install() {
+        "disabled (managed by package manager)".clone()
+    } else {
+        "${config.auto_update}"
+    }
     lines.push("Config:")
     lines.push("  Provider: ${config.provider.display_name()}")
     lines.push("  Default model: ${config.default_model}")
@@ -144,7 +149,7 @@ fn tui_config_summary(config: magic_shell.Config) -> str {
     lines.push("  Dry run by default: ${config.dry_run_by_default}")
     lines.push("  Repo context: ${config.repo_context}")
     lines.push("  Update checks: ${config.check_for_updates}")
-    lines.push("  Auto-update: ${config.auto_update}")
+    lines.push("  Auto-update: ${auto_update}")
     if config.cloudflare_account_id.len() > 0 {
         lines.push("  Cloudflare account: ${config.cloudflare_account_id}")
     }
@@ -175,8 +180,8 @@ fn tui_help_text() -> str {
   /repo                Toggle project context
   /config              Show config
   /history             Show history
-  /update              Check and install source updates
-  /auto-update         Toggle automatic updates
+  /update              Check for updates (source or package manager)
+  /auto-update         Toggle automatic source updates
   /clear               Clear chat
   /help                Show help
   /exit, /quit         Exit
@@ -839,6 +844,10 @@ fn tui_toggle_repo(mut s: TuiState) needs { std.sys.Fs, std.sys.Env, std.sys.Pro
 }
 
 fn tui_toggle_auto_update(mut s: TuiState) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if magic_shell.is_package_install() {
+        tui_push_system(mut s, "Auto-update is disabled for package-manager installs.\nUpdate with: ${magic_shell.package_update_hint()}")
+        return
+    }
     s.config.auto_update = !s.config.auto_update
     if s.config.auto_update { s.config.check_for_updates = true }
     let _ = magic_shell.save_config(s.config)
@@ -863,7 +872,7 @@ fn tui_run_manual_update(mut s: TuiState) needs { http.Client, std.sys.Fs, std.s
             tui_push_system(mut s, magic_shell.format_update_message_for_tui(info))
         },
         .Failed => {
-            tui_push_system(mut s, "Could not check for updates. Manual update:\n  ${magic_shell.source_update_command()}")
+            tui_push_system(mut s, "Could not check for updates. Manual update:\n  ${magic_shell.install_update_command()}")
         },
         .None => {},
     }

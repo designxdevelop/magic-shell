@@ -1,0 +1,40 @@
+#!/bin/sh
+# Launcher for the prebuilt Blood `mshell` binary shipped in this package.
+set -eu
+
+self=$0
+case $self in
+    */*) ;;
+    *) self=$(command -v "$self") ;;
+esac
+while [ -L "$self" ]; do
+    dir=$(CDPATH= cd -P -- "$(dirname -- "$self")" && pwd -P)
+    link=$(readlink "$self")
+    case $link in
+        /*) self=$link ;;
+        *) self=$dir/$link ;;
+    esac
+done
+root=$(CDPATH= cd -P -- "$(dirname -- "$self")" && cd -P .. && pwd -P)
+
+case "$(uname -s):$(uname -m)" in
+    Darwin:arm64) platform=darwin-arm64 ;;
+    Linux:x86_64|Linux:amd64) platform=linux-x64 ;;
+    Linux:aarch64|Linux:arm64) platform=linux-arm64 ;;
+    *)
+        printf 'magic-shell: unsupported platform %s %s\n' "$(uname -s)" "$(uname -m)" >&2
+        printf 'Supported platforms: macOS 15+ arm64, Linux x64, Linux arm64.\n' >&2
+        exit 1
+        ;;
+esac
+
+binary="$root/native/$platform/mshell"
+if [ ! -x "$binary" ]; then
+    printf 'magic-shell: missing native binary native/%s/mshell\n' "$platform" >&2
+    printf 'Reinstall @austinthesing/magic-shell or report the missing platform build.\n' >&2
+    exit 1
+fi
+
+MAGIC_SHELL_INSTALL_CHANNEL=package
+export MAGIC_SHELL_INSTALL_CHANNEL
+exec "$binary" "$@"

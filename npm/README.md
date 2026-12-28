@@ -1,50 +1,48 @@
-# Magic Shell is now a native Blood CLI
+# Magic Shell
 
-This npm package (`@austinthesing/magic-shell`) is retired. Version `1.3.0` is the final npm release and only shows a migration notice.
+Magic Shell turns plain English into shell commands. `msh` is the one-shot CLI; `mshell` is the interactive full-screen TUI with command palette, model/provider/theme pickers, safety confirmation, and history.
 
-The TypeScript/Bun implementation has been replaced by native [Blood](https://blood-lang.org/) binaries: `msh` for one-shot commands and `mshell` for the full-screen TUI. Startup and local commands are 8–16× faster, and your existing `~/.magic-shell/config.json`, history and API keys work with the native build.
+This package ships prebuilt native [Blood](https://blood-lang.org/) binaries behind a small launcher. You do not need Blood, Clang, or Node at runtime.
 
-## Migrate
-
-1. Remove the old global package:
+## Install
 
 ```sh
-npm uninstall -g @austinthesing/magic-shell
+npm install -g @austinthesing/magic-shell
 # or
-bun remove -g @austinthesing/magic-shell
+bun add -g @austinthesing/magic-shell
 # or
-pnpm remove -g @austinthesing/magic-shell
+pnpm add -g @austinthesing/magic-shell
 ```
 
-2. Install Blood 0.0.24:
+Supported platforms: macOS 15+ arm64, Linux x64, and Linux arm64. The launcher exits with a clear message on unsupported platforms.
 
-```sh
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh
-export PATH="$HOME/.blood/bin:$PATH"
-```
-
-3. Build and install Magic Shell:
-
-```sh
-git clone https://github.com/designxdevelop/magic-shell.git
-cd magic-shell
-blood pkg fetch
-make build && make install
-```
-
-`make install` copies `msh` and `mshell` to `~/.local/bin` (override with `PREFIX=/some/prefix`). If you already have the repository, run `git pull && make build && make install`.
-
-4. Verify and configure:
+Then run:
 
 ```sh
 msh --version
 msh --setup
+msh "list all javascript files"
 mshell
 ```
 
-Full guide: <https://designxdevelop.com/tools/magic-shell/#migrate>
+Your existing `~/.magic-shell/config.json`, history and API keys work with the native build.
 
-## Development notice
+## Updates
 
-Future releases are built from the Blood source in the repository. There is no JavaScript runtime package anymore. The last TypeScript release was `1.2.9`.
+Package-manager installs are managed by npm, Bun, or pnpm. The launcher marks the native binaries as a package install, so `msh --check-update` and TUI `/update` print the package-manager update command instead of pulling the source checkout, and source auto-update is disabled. Update with:
+
+```sh
+npm install -g @austinthesing/magic-shell@latest
+# or
+bun add -g @austinthesing/magic-shell@latest
+# or
+pnpm add -g @austinthesing/magic-shell@latest
+```
+
+## Build from source
+
+To build and install both binaries from source, follow the repository README: <https://github.com/designxdevelop/magic-shell#build-and-run>.
+
+## Package history
+
+The TypeScript/Bun implementation was retired after `1.2.9`. Version `1.3.0` was a migration notice prepared in the repository but not published to npm. Version `1.3.1` is the first native wrapper release on npm; `1.3.1` and later ship the native Blood binaries through this launcher.

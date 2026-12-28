@@ -1,7 +1,8 @@
-/// Native source update checking, caching and automatic rebuilds.
+/// Update checking, caching and installation for source and package installs.
 ///
-/// The native Blood build is installed from source, so updates pull the
-/// repository, rebuild with Blood and reinstall into the same prefix.
+/// Source installs pull the repository, rebuild with Blood and reinstall into
+/// the same prefix. Package-manager installs (`MAGIC_SHELL_INSTALL_CHANNEL=package`)
+/// only print package-manager update commands and never modify the source checkout.
 namespace magic_shell
 
 const UPDATE_VERSION_URL: str = "https://raw.githubusercontent.com/designxdevelop/magic-shell/main/package.blood"
@@ -190,6 +191,24 @@ pub fn source_update_command() -> str {
     "git pull && make build && make install".clone()
 }
 
+/// Package-manager update instructions for the npm/Bun/pnpm wrapper package.
+pub fn package_update_hint() -> str {
+    "npm install -g @austinthesing/magic-shell@latest (Bun: bun add -g @austinthesing/magic-shell@latest; pnpm: pnpm add -g @austinthesing/magic-shell@latest)".clone()
+}
+
+/// True when launched from the npm/Bun/pnpm wrapper package.
+pub fn is_package_install() -> bool needs { std.sys.Env } {
+    match update_env("MAGIC_SHELL_INSTALL_CHANNEL") {
+        .Some(channel) => channel == "package",
+        .None => false,
+    }
+}
+
+/// Update command matching how this build was installed.
+pub fn install_update_command() -> str needs { std.sys.Env } {
+    if is_package_install() { package_update_hint() } else { source_update_command() }
+}
+
 // ---------------------------------------------------------------------------
 // Running source update commands
 // ---------------------------------------------------------------------------
@@ -218,6 +237,12 @@ priv fn run_command(name: str, args: Vec<str>) -> UpdateResult needs { std.sys.P
 
 /// Pulls or clones the source repository, rebuilds and reinstalls both binaries.
 pub fn perform_source_update() -> UpdateResult needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if is_package_install() {
+        return UpdateResult {
+            success: false,
+            output: "This install is managed by npm, Bun or pnpm. Update with: ${package_update_hint()}".clone(),
+        }
+    }
     ensure_config_dir()
     let source_dir = update_source_dir()
     let prefix = install_prefix()
@@ -276,13 +301,13 @@ priv fn fetch_latest_version() -> Option<str> needs { http.Client } {
     parse_package_version(text)
 }
 
-pub fn update_info_for(latest: str) -> UpdateInfo {
+pub fn update_info_for(latest: str) -> UpdateInfo needs { std.sys.Env } {
     UpdateInfo {
         current: APP_VERSION,
         latest: latest.clone(),
         available: true,
         failed: false,
-        update_command: source_update_command(),
+        update_command: install_update_command(),
     }
 }
 
@@ -303,7 +328,7 @@ pub fn check_update_cached(force: bool) -> UpdateInfo needs { http.Client, std.s
                 }
             }
             if !is_newer_version(APP_VERSION, latest) {
-                return UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: source_update_command() }
+                return UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: install_update_command() }
             }
         } else {
             return UpdateInfo { current: APP_VERSION, latest: APP_VERSION, available: false, failed: false, update_command: "" }
@@ -326,7 +351,7 @@ pub fn check_update_cached(force: bool) -> UpdateInfo needs { http.Client, std.s
             if is_newer_version(latest, APP_VERSION) && !dismissed {
                 update_info_for(latest)
             } else {
-                UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: source_update_command() }
+                UpdateInfo { current: APP_VERSION, latest: latest.clone(), available: false, failed: false, update_command: install_update_command() }
             }
         },
         .None => UpdateInfo { current: APP_VERSION, latest: "", available: false, failed: true, update_command: "" },
@@ -353,6 +378,9 @@ pub fn process_update_check(check_enabled: bool, auto_update: bool, force: bool,
         return .None
     }
     if install || auto_update {
+        if is_package_install() {
+            return .Notified { info }
+        }
         let result = perform_source_update()
         if result.success {
             dismiss_update(info.latest)
@@ -362,7 +390,14 @@ pub fn process_update_check(check_enabled: bool, auto_update: bool, force: bool,
     .Notified { info }
 }
 
-pub fn format_update_banner_lines(info: UpdateInfo) -> Vec<str> {
+pub fn format_update_banner_lines(info: UpdateInfo) -> Vec<str> needs { std.sys.Env } {
+    if is_package_install() {
+        return [
+            "Update available! ${info.current} → ${info.latest}".clone(),
+            "Run: ${info.update_command}".clone(),
+            "Source auto-update is disabled for package-manager installs.".clone(),
+        ]
+    }
     [
         "Update available! ${info.current} → ${info.latest}".clone(),
         "Run: msh --check-update   (or: ${info.update_command})".clone(),
@@ -370,7 +405,10 @@ pub fn format_update_banner_lines(info: UpdateInfo) -> Vec<str> {
     ]
 }
 
-pub fn format_update_message_for_tui(info: UpdateInfo) -> str {
+pub fn format_update_message_for_tui(info: UpdateInfo) -> str needs { std.sys.Env } {
+    if is_package_install() {
+        return "Update available: ${info.current} → ${info.latest}\nRun: ${info.update_command}".clone()
+    }
     "Update available: ${info.current} → ${info.latest}\nRun /update to install, or /auto-update to enable automatic updates.".clone()
 }
 
@@ -412,4 +450,50 @@ test "startup update check skips utility flags" {
     assert !should_run_startup_update_check(["--check-update"])
     assert !should_run_startup_update_check(["--auto-update"])
     assert should_run_startup_update_check(["list files"])
+}
+
+test "package installs use package-manager update commands" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("MAGIC_SHELL_INSTALL_CHANNEL", "package")
+        assert is_package_install()
+        assert install_update_command() == package_update_hint()
+        assert install_update_command().contains("bun add -g @austinthesing/magic-shell@latest")
+        assert install_update_command().contains("pnpm add -g @austinthesing/magic-shell@latest")
+        let info = UpdateInfo {
+            current: "1.3.1",
+            latest: "1.4.0",
+            available: true,
+            failed: false,
+            update_command: install_update_command(),
+        }
+        let banner = format_update_banner_lines(info)
+        assert banner[1].contains("npm install -g @austinthesing/magic-shell@latest")
+        assert !banner[2].contains("msh --auto-update")
+        let message = format_update_message_for_tui(info)
+        assert message.contains("npm install -g @austinthesing/magic-shell@latest")
+        assert !message.contains("/update to install")
+    }
+}
+
+test "source installs keep source update commands" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("MAGIC_SHELL_INSTALL_CHANNEL", "source")
+        assert !is_package_install()
+        assert install_update_command() == source_update_command()
+        let info = update_info_for("1.4.0")
+        assert info.update_command == source_update_command()
+        let banner = format_update_banner_lines(info)
+        assert banner[1].contains("msh --check-update")
+        assert banner[2].contains("msh --auto-update")
+    }
+}
+
+test "package installs refuse source updates" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Env.Test.set("HOME", "/home/tester")
+        std.sys.Env.Test.set("MAGIC_SHELL_INSTALL_CHANNEL", "package")
+        let result = perform_source_update()
+        assert !result.success
+        assert result.output.contains("npm install -g @austinthesing/magic-shell@latest")
+    }
 }

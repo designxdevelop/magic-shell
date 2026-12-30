@@ -10,39 +10,59 @@ on:
 
 jobs:
   blood:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
 
     steps:
+      - name: Verify device check
+        id: device
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.repository == 'designxdevelop/magic-shell' && github.run_attempt == 1 &&
+          vars.DXD_CI_RECEIPT != ''
+        continue-on-error: true
+        uses: designxdevelop/.github/device-ci@367c70b4af6f2fea24d01973d99716309c6673a3
+        with:
+          receipt: ${{ vars.DXD_CI_RECEIPT }}
+
       - name: Checkout
+        if: &hosted steps.device.outcome != 'success' || steps.device.outputs.verified != 'true'
         uses: actions/checkout@v6
 
       - name: Install Clang
+        if: *hosted
         run: |
           sudo apt-get update
           sudo apt-get install -y clang
 
       - name: Install Blood
+        if: *hosted
         run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
           sh install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Install pinned toolchain
+        if: *hosted
         run: blood toolchain install 0.0.24
 
       - name: Fetch packages
+        if: *hosted
         run: blood pkg fetch
 
       - name: Check
+        if: *hosted
         run: blood check
 
       - name: Lint
+        if: *hosted
         run: blood lint
 
       - name: Test
+        if: *hosted
         run: blood test
 
       - name: Build
+        if: *hosted
         run: |
           mkdir -p dist
           blood build -o dist/msh

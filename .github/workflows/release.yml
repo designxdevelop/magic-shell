@@ -24,11 +24,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: blacksmith-6vcpu-macos-15
             platform: darwin-arm64
-          - runner: ubuntu-22.04
+          - runner: blacksmith-2vcpu-ubuntu-2204
             platform: linux-x64
-          - runner: ubuntu-22.04-arm
+          - runner: blacksmith-2vcpu-ubuntu-2204-arm
             platform: linux-arm64
     runs-on: ${{ matrix.runner }}
     steps:
@@ -86,6 +86,7 @@ jobs:
 
   publish-npm:
     needs: build-native
+    # npm trusted publishing requires a GitHub-hosted runner for OIDC.
     runs-on: ubuntu-24.04
     permissions:
       contents: read

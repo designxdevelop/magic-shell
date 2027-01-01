@@ -830,7 +830,7 @@ test "CLI outputs usage and version" {
         std.sys.Env.Test.push_arg("--version")
         assert run_cli() == 0
         let out = std.sys.Stdio.Capture.stdout_text()?
-        assert out == "magic-shell v1.3.1\n"
+        assert out == "magic-shell v1.3.2\n"
     }
     provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Test, std.sys.FsSys, http.Client.Stub(.empty()) } {
         std.sys.Env.Test.set("HOME", "/home/tester")

@@ -124,7 +124,7 @@ msh -r "run the dev server"       # include project context for one query
 | `msh --check-update` | Source installs: check GitHub `main`, then pull or clone into `~/.magic-shell/source`, rebuild and reinstall. Package installs: print the npm/Bun/pnpm update command |
 | `msh --auto-update` / `--no-auto-update` | Toggle automatic source updates (unavailable for package-manager installs) |
 | `msh --no-update-check` / `--enable-update-check` | Toggle the daily cached update check and startup banner |
-| `msh --version` / `--help` | Version (`1.3.1`) or full help |
+| `msh --version` / `--help` | Version (`1.3.2`) or full help |
 
 `msh` never runs shell commands without `-x`, and `-x` exits `1` without executing when the safety analyzer marks the command dangerous at its level. Translated commands are cleaned of code fences, wrapping backticks, and `Command:`/`Shell:` prefixes.
 

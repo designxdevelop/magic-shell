@@ -8,6 +8,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  BLOOD_TOOLCHAIN: "0.0.24"
+
 jobs:
   blood:
     runs-on: blacksmith-2vcpu-ubuntu-2404

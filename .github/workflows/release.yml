@@ -18,6 +18,9 @@ concurrency:
   group: npm-native-release-${{ inputs.tag }}
   cancel-in-progress: false
 
+env:
+  BLOOD_TOOLCHAIN: "0.0.24"
+
 jobs:
   build-native:
     strategy:
